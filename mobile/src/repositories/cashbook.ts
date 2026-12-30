@@ -1,10 +1,14 @@
 import type { SQLiteDatabase } from 'expo-sqlite'
+import * as Print from 'expo-print'
+import * as Sharing from 'expo-sharing'
 import { withDatabaseTransaction } from '../database/transactions.ts'
+import { formatTzs } from '../domain/money.ts'
 import type { Workspace } from './workspace.ts'
 import { assertActiveWorkspace, assertAnyPermission, assertPermission } from './workspace.ts'
 
 export type CashbookEntryType = 'income' | 'expense'
 export type CashbookSource = 'manual' | 'sale' | 'customer_collection' | 'supplier_payment'
+export type PaymentAccountCategory = 'cash' | 'mobile_money' | 'bank' | 'other'
 
 export interface CashbookEntry {
   id: string
@@ -13,7 +17,18 @@ export interface CashbookEntry {
   category: string
   amountMinor: number
   note: string
+  paymentMethod: PaymentAccountCategory
+  mnoProvider?: string | null
+  transferTargetAccount?: string | null
+  transferPairId?: string | null
   createdAt: string
+}
+
+export interface AccountBalance {
+  category: PaymentAccountCategory
+  incomeMinor: number
+  expenseMinor: number
+  balanceMinor: number
 }
 
 export interface LocalReport {
@@ -36,6 +51,8 @@ export interface CashbookTotals {
 export interface CashbookEntryFilter {
   days?: 7 | 30 | 90
   search?: string
+  entryType?: 'all' | 'income' | 'expense'
+  paymentMethod?: 'all' | PaymentAccountCategory
 }
 
 export interface OpeningBalance {
@@ -63,7 +80,7 @@ export async function getOpeningBalance(
 export async function recordOpeningBalance(
   database: SQLiteDatabase,
   workspace: Workspace,
-  input: { entryType: CashbookEntryType; amountMinor: number; note: string },
+  input: { entryType: CashbookEntryType; amountMinor: number; note: string; paymentMethod?: PaymentAccountCategory },
   createId: () => string,
 ): Promise<void> {
   await assertAnyPermission(database, workspace, ['manage_settings', 'manage_finance'])
@@ -86,10 +103,105 @@ export async function recordOpeningBalance(
       category: 'Opening balance',
       amountMinor: input.amountMinor,
       note,
+      paymentMethod: input.paymentMethod ?? 'cash',
       referenceId: 'opening-balance',
       createdAt: new Date().toISOString(),
     }, createId)
   })
+}
+
+export async function recordAccountTransfer(
+  database: SQLiteDatabase,
+  workspace: Workspace,
+  input: {
+    fromAccount: PaymentAccountCategory
+    toAccount: PaymentAccountCategory
+    fromMnoProvider?: string
+    toMnoProvider?: string
+    amountMinor: number
+    note: string
+  },
+  createId: () => string,
+): Promise<void> {
+  await assertAnyPermission(database, workspace, ['manage_finance', 'sell', 'manage_inventory'])
+  if (input.fromAccount === input.toAccount && input.fromMnoProvider === input.toMnoProvider) {
+    throw new Error('Transfer source and target accounts must be different.')
+  }
+  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
+    throw new Error('Enter a positive whole TZS amount for transfer.')
+  }
+  const cleanNote = input.note.trim()
+  if (cleanNote.length > 240) throw new Error('Note must be at most 240 characters.')
+
+  const pairId = createId()
+  const now = new Date().toISOString()
+
+  await withDatabaseTransaction(database, async (transaction) => {
+    // 1. Transfer Out (Expense for source account)
+    await writeCashbookEntry(transaction, workspace, {
+      entryType: 'expense',
+      source: 'manual',
+      category: 'Internal Account Transfer Out',
+      amountMinor: input.amountMinor,
+      note: `Transfer to ${input.toAccount.toUpperCase()}${input.toMnoProvider ? ` (${input.toMnoProvider})` : ''}: ${cleanNote}`.trim(),
+      paymentMethod: input.fromAccount,
+      mnoProvider: input.fromMnoProvider,
+      transferTargetAccount: input.toAccount,
+      transferPairId: pairId,
+      createdAt: now,
+    }, createId)
+
+    // 2. Transfer In (Income for target account)
+    await writeCashbookEntry(transaction, workspace, {
+      entryType: 'income',
+      source: 'manual',
+      category: 'Internal Account Transfer In',
+      amountMinor: input.amountMinor,
+      note: `Transfer from ${input.fromAccount.toUpperCase()}${input.fromMnoProvider ? ` (${input.fromMnoProvider})` : ''}: ${cleanNote}`.trim(),
+      paymentMethod: input.toAccount,
+      mnoProvider: input.toMnoProvider,
+      transferTargetAccount: input.fromAccount,
+      transferPairId: pairId,
+      createdAt: now,
+    }, createId)
+  })
+}
+
+export async function getPerAccountBalances(
+  database: SQLiteDatabase,
+  workspace: Workspace,
+): Promise<Record<PaymentAccountCategory, number>> {
+  await assertActiveWorkspace(database, workspace)
+  await assertCashbookPermission(database, workspace)
+
+  const rows = await database.getAllAsync<{
+    payment_method: PaymentAccountCategory
+    balance: number
+  }>(
+    `SELECT
+       COALESCE(payment_method, 'cash') AS payment_method,
+       COALESCE(SUM(CASE WHEN entry_type = 'income' THEN amount_minor ELSE -amount_minor END), 0) AS balance
+     FROM cashbook_entries
+     WHERE business_id = ? AND store_id = ?
+     GROUP BY payment_method`,
+    workspace.businessId,
+    workspace.storeId,
+  )
+
+  const result: Record<PaymentAccountCategory, number> = {
+    cash: 0,
+    mobile_money: 0,
+    bank: 0,
+    other: 0,
+  }
+
+  for (const row of rows) {
+    if (row.payment_method in result) {
+      result[row.payment_method] = Number(row.balance)
+    }
+  }
+
+  return result
 }
 
 export async function reconcileCashbook(
@@ -128,6 +240,7 @@ export async function reconcileCashbook(
       category: 'Reconciliation adjustment',
       amountMinor: Math.abs(difference),
       note: cleanNote,
+      paymentMethod: 'cash',
       referenceId: `reconciliation-${createId()}`,
       createdAt: new Date().toISOString(),
     }, createId)
@@ -166,31 +279,144 @@ export async function listCashbookEntries(
     clauses.push('created_at >= ?')
     values.push(new Date(Date.now() - filter.days * 24 * 60 * 60 * 1000).toISOString())
   }
+  if (filter.entryType && filter.entryType !== 'all') {
+    clauses.push('entry_type = ?')
+    values.push(filter.entryType)
+  }
+  if (filter.paymentMethod && filter.paymentMethod !== 'all') {
+    clauses.push('COALESCE(payment_method, "cash") = ?')
+    values.push(filter.paymentMethod)
+  }
   const search = filter.search?.trim()
   if (search) {
     clauses.push('(category LIKE ? COLLATE NOCASE OR note LIKE ? COLLATE NOCASE)')
     values.push(`%${search}%`, `%${search}%`)
   }
   return database.getAllAsync<CashbookEntry>(
-    `SELECT id, entry_type AS entryType, source, category, amount_minor AS amountMinor,
-       note, created_at AS createdAt
+    `SELECT
+       id,
+       entry_type AS entryType,
+       source,
+       category,
+       amount_minor AS amountMinor,
+       note,
+       COALESCE(payment_method, 'cash') AS paymentMethod,
+       mno_provider AS mnoProvider,
+       transfer_target_account AS transferTargetAccount,
+       transfer_pair_id AS transferPairId,
+       created_at AS createdAt
      FROM cashbook_entries
      WHERE ${clauses.join(' AND ')}
      ORDER BY created_at DESC
-     LIMIT 200`,
+     LIMIT 250`,
     ...values,
   )
 }
 
+export async function exportCashbookPdf(
+  entries: CashbookEntry[],
+  businessName: string,
+  totals: { incomeMinor: number; expenseMinor: number; balanceMinor: number },
+  language: 'sw' | 'en' = 'sw',
+): Promise<void> {
+  const sw = language === 'sw'
+  const html = `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="utf-8">
+        <title>${sw ? 'Ripoti ya Daftari la Fedha (Cashbook)' : 'Cashbook Financial Report'}</title>
+        <style>
+          body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #17191C; padding: 20px; }
+          .header { display: flex; justify-content: space-between; border-bottom: 2px solid #FF6A00; padding-bottom: 12px; margin-bottom: 20px; }
+          .title { font-size: 20px; font-weight: bold; color: #FF6A00; }
+          .meta { font-size: 12px; color: #667085; }
+          .grid { display: flex; gap: 15px; margin-bottom: 20px; }
+          .card { flex: 1; background: #FFF5EC; padding: 12px; border-radius: 8px; border: 1px solid #F9D7BB; }
+          .card-title { font-size: 11px; color: #8E4B19; font-weight: bold; text-transform: uppercase; }
+          .card-val { font-size: 16px; font-weight: bold; color: #17191C; margin-top: 4px; }
+          table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+          th { background: #F6F7F9; text-align: left; padding: 8px; font-size: 11px; color: #667085; border-bottom: 1px solid #E4E7EC; }
+          td { padding: 8px; font-size: 12px; border-bottom: 1px solid #E4E7EC; }
+          .income { color: #067647; font-weight: bold; }
+          .expense { color: #B42318; font-weight: bold; }
+          .number { text-align: right; }
+          .footer { margin-top: 30px; font-size: 11px; color: #667085; text-align: center; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div>
+            <div class="title">${businessName}</div>
+            <div class="meta">${sw ? 'RIPOTI YA DAFTARI LA FEDHA (CASHBOOK)' : 'CASHBOOK FINANCIAL STATEMENT'}</div>
+          </div>
+          <div style="text-align: right;">
+            <div class="meta">${sw ? 'Tarehe:' : 'Date:'} ${new Date().toLocaleDateString()}</div>
+          </div>
+        </div>
+
+        <div class="grid">
+          <div class="card">
+            <div class="card-title">${sw ? 'Jumla ya Mapato (Money In)' : 'Total Money In'}</div>
+            <div class="card-val" style="color: #067647;">${formatTzs(totals.incomeMinor, language)}</div>
+          </div>
+          <div class="card">
+            <div class="card-title">${sw ? 'Jumla ya Matumizi (Money Out)' : 'Total Money Out'}</div>
+            <div class="card-val" style="color: #B42318;">${formatTzs(totals.expenseMinor, language)}</div>
+          </div>
+          <div class="card">
+            <div class="card-title">${sw ? 'Salio la Kasia (Net Cash)' : 'Net Closing Cash'}</div>
+            <div class="card-val">${formatTzs(totals.balanceMinor, language)}</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>${sw ? 'Tarehe' : 'Date'}</th>
+              <th>${sw ? 'Aina' : 'Type'}</th>
+              <th>${sw ? 'Akaunti' : 'Account'}</th>
+              <th>${sw ? 'Kipengele' : 'Category'}</th>
+              <th>${sw ? 'Maelezo' : 'Note'}</th>
+              <th class="number">${sw ? 'Kiasi' : 'Amount'}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${entries.map((e) => `
+              <tr>
+                <td>${new Date(e.createdAt).toLocaleString()}</td>
+                <td class="${e.entryType === 'income' ? 'income' : 'expense'}">${e.entryType.toUpperCase()}</td>
+                <td>${e.paymentMethod.toUpperCase()}${e.mnoProvider ? ` (${e.mnoProvider})` : ''}</td>
+                <td>${e.category}</td>
+                <td>${e.note || '-'}</td>
+                <td class="number ${e.entryType === 'income' ? 'income' : 'expense'}">
+                  ${e.entryType === 'income' ? '+' : '-'}${formatTzs(e.amountMinor, language)}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+
+        <div class="footer">
+          ShopFlow Offline-First Business Management • ${sw ? 'Ripoti Halali' : 'Official Financial Statement'}
+        </div>
+      </body>
+    </html>
+  `
+
+  const { uri } = await Print.printToFileAsync({ html })
+  await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Cashbook Report PDF' })
+}
+
 export function cashbookEntriesToCsv(entries: CashbookEntry[]): string {
-  const fields: Array<keyof CashbookEntry> = ['createdAt', 'entryType', 'source', 'category', 'amountMinor', 'note']
+  const fields: Array<keyof CashbookEntry> = ['createdAt', 'entryType', 'paymentMethod', 'source', 'category', 'amountMinor', 'note']
   const quote = (value: string | number) => {
     const text = String(value)
     return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
   }
   return [
     fields.join(','),
-    ...entries.map((entry) => fields.map((field) => quote(entry[field])).join(',')),
+    ...entries.map((entry) => fields.map((field) => quote(entry[field] ?? '')).join(',')),
   ].join('\r\n')
 }
 
@@ -217,7 +443,14 @@ async function assertCashbookPermission(
 export async function createManualCashbookEntry(
   database: SQLiteDatabase,
   workspace: Workspace,
-  input: { entryType: CashbookEntryType; category: string; amountMinor: number; note: string },
+  input: {
+    entryType: CashbookEntryType
+    category: string
+    amountMinor: number
+    note: string
+    paymentMethod?: PaymentAccountCategory
+    mnoProvider?: string
+  },
   createId: () => string,
 ): Promise<void> {
   await assertAnyPermission(database, workspace, [
@@ -240,6 +473,8 @@ export async function createManualCashbookEntry(
       category,
       amountMinor: input.amountMinor,
       note,
+      paymentMethod: input.paymentMethod ?? 'cash',
+      mnoProvider: input.mnoProvider,
       referenceId: null,
       createdAt: new Date().toISOString(),
     }, createId)
@@ -255,6 +490,10 @@ export async function writeCashbookEntry(
     category: string
     amountMinor: number
     note?: string
+    paymentMethod?: PaymentAccountCategory
+    mnoProvider?: string
+    transferTargetAccount?: PaymentAccountCategory
+    transferPairId?: string
     referenceId?: string | null
     createdAt: string
   },
@@ -266,10 +505,13 @@ export async function writeCashbookEntry(
   const entryId = createId()
   const outboxId = createId()
   const note = input.note ?? ''
+  const method = input.paymentMethod ?? 'cash'
+
   await transaction.runAsync(
     `INSERT INTO cashbook_entries
-       (id, business_id, store_id, entry_type, source, category, amount_minor, note, reference_id, actor_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, business_id, store_id, entry_type, source, category, amount_minor, note,
+        payment_method, mno_provider, transfer_target_account, transfer_pair_id, reference_id, actor_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     entryId,
     workspace.businessId,
     workspace.storeId,
@@ -278,6 +520,10 @@ export async function writeCashbookEntry(
     input.category,
     input.amountMinor,
     note,
+    method,
+    input.mnoProvider ?? null,
+    input.transferTargetAccount ?? null,
+    input.transferPairId ?? null,
     input.referenceId ?? null,
     workspace.userId,
     input.createdAt,
@@ -289,6 +535,7 @@ export async function writeCashbookEntry(
     actorId: workspace.userId,
     entryId,
     ...input,
+    paymentMethod: method,
     note,
   })
   await transaction.runAsync(

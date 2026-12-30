@@ -17,10 +17,12 @@ import { downloadRemoteCatalog } from '@/src/services/remoteCatalog'
 import { useTheme } from '@/src/theme/colors'
 import { useI18n } from '@/src/i18n/I18nProvider'
 import { translateRole } from '@/src/i18n/translations'
+import { useLoader } from '@/src/components/ShopFlowLoader'
 
 export default function BusinessesScreen() {
   const { colors } = useTheme()
   const { language, t, error: localizeError } = useI18n()
+  const { showLoader, hideLoader } = useLoader()
   const database = useSQLiteContext()
   const router = useRouter()
   const { notice } = useLocalSearchParams<{ notice?: string }>()
@@ -53,6 +55,7 @@ export default function BusinessesScreen() {
     if (!user) return
     setSavingStoreId(storeId)
     setError(null)
+    showLoader('Inafungua duka...', 'Opening store...')
     try {
       await activateRemoteWorkspace(database, user, business, storeId)
       if (await hasOnlineSession()) {
@@ -62,6 +65,7 @@ export default function BusinessesScreen() {
     } catch (reason) {
       setError(localizeError(reason, 'businesses.openError'))
     } finally {
+      hideLoader()
       setSavingStoreId(null)
     }
   }

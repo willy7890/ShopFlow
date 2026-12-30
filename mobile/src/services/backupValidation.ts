@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite'
 
-const CURRENT_SCHEMA_VERSION = 12
+const CURRENT_SCHEMA_VERSION = 15
 const REQUIRED_TABLES = ['businesses', 'stores', 'users', 'app_settings']
 
 export async function validateShopFlowBackup(database: SQLiteDatabase): Promise<void> {

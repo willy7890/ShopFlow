@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { cartTotal, formatTzs, multiplyMoney, parseTzsAmount } from '../src/domain/money.ts'
-import { cashSaleInput, productInput, workspaceInput } from '../src/domain/validation.ts'
+import { cashSaleInput, normalizePhoneNumber, normalizeSignInId, productInput, workspaceInput } from '../src/domain/validation.ts'
 import {
   defaultApiBaseUrl,
   normalizeApiBaseUrl,
@@ -13,6 +13,15 @@ import { buildProductQrHtml, generateProductQr } from '../src/domain/productQr.t
 import { isPlatformAdmin, postLoginRoute } from '../src/domain/platformAdmin.ts'
 import { firstAuthIssue, validateEmailAddress, validateOnlineLogin, validateOnlineRegistration } from '../src/domain/authValidation.ts'
 import { passwordVisibilityState, togglePasswordVisibility } from '../src/domain/passwordVisibility.ts'
+import { isResumeRoute, resumeRouteFromSegments } from '../src/domain/resumeRoute.ts'
+
+test('restores only known tab routes from locally saved navigation state', () => {
+  assert.equal(resumeRouteFromSegments(['(tabs)', 'products']), '/(tabs)/products')
+  assert.equal(resumeRouteFromSegments(['(tabs)', 'index']), '/(tabs)')
+  assert.equal(resumeRouteFromSegments(['welcome']), null)
+  assert.equal(isResumeRoute('/(tabs)/sales'), true)
+  assert.equal(isResumeRoute('/setup'), false)
+})
 
 test('maps backend dashboard amounts and counts without losing report fields', () => {
   assert.deepEqual(dashboardMetrics({
@@ -225,11 +234,23 @@ test('validates workspace, product and unique sale lines', () => {
   assert.equal(workspaceInput.safeParse({ ownerName: 'A', businessName: 'Shop', storeName: 'Main' }).success, false)
   assert.equal(workspaceInput.safeParse({
     ownerName: 'Asha Mushi',
-    ownerUsername: 'asha',
+    ownerPhone: '0712 345 678',
     ownerPassword: 'a-secure-local-password',
     businessName: 'Shop',
     storeName: 'Main',
   }).success, true)
+  assert.equal(workspaceInput.safeParse({
+    ownerName: 'Asha Mushi',
+    ownerPhone: '12345',
+    ownerPassword: 'a-secure-local-password',
+    businessName: 'Shop',
+    storeName: 'Main',
+  }).success, false)
+  assert.equal(normalizePhoneNumber('+255 712 345 678'), '0712345678')
+  assert.equal(normalizePhoneNumber('0712 345 678'), '0712345678')
+  assert.equal(normalizePhoneNumber('712345678'), '0712345678')
+  assert.equal(normalizeSignInId(' +255 712 345 678 '), '0712345678')
+  assert.equal(normalizeSignInId('Neema'), 'neema')
   assert.equal(productInput.safeParse({
     name: 'Tea',
     sku: 'TEA-1',

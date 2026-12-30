@@ -12,7 +12,7 @@ export default function SyncPage() {
   return (
     <div className="max-w-[860px]">
       <PageHeader title={t('o_title')} />
-      <Kpis items={[[t(offline ? 'o_off' : 'o_on'), '● ' + t(offline ? 'o_off' : 'o_on')], [t('o_pend'), String(pending)], [t('o_last'), s.lastSync || t('o_never')]]} />
+      <Kpis items={[[t(offline ? 'o_off' : 'o_on'), t(offline ? 'o_off' : 'o_on')], [t('o_pend'), String(pending)], [t('o_last'), s.lastSync || t('o_never')]]} />
       <p className="text-mu mb-3">{t('o_cache', { p: prods.data?.length ?? 0, v: variants })}</p>
       <label className="flex gap-2 items-center mb-3"><input type="checkbox" checked={s.forceOffline} onChange={(e) => s.setOffline(e.target.checked)} /> {t('o_sim')}</label>
       <div className="flex gap-3 items-center mb-4"><button className="btn" disabled={offline || s.syncing || !pending} onClick={s.run}>{t('o_sync')}</button>{s.syncing && <progress max={s.progress[1]} value={s.progress[0]} className="w-48" />}</div>

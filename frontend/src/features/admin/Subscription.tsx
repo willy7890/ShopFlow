@@ -4,6 +4,7 @@ import { api } from '@/api'
 import { Field, Kpis, PageHeader, Panel, QueryState, Table, useNotify } from '@/components/ui'
 import { useAuth } from '@/store/auth'
 import { useT } from '@/i18n'
+import { Check } from 'lucide-react'
 
 const money = (price: string, currency: string) => {
   try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: 2 }).format(Number(price)) }
@@ -80,7 +81,7 @@ export default function Subscription() {
                 <div className="flex items-start gap-2"><h3 className="font-semibold text-lg mr-auto">{plan.name}</h3><b>{money(plan.price, plan.currency)}</b></div>
                 <p className="text-sm text-mu">{plan.duration_days} {t('sub_days')}{plan.trial_days ? ` · ${plan.trial_days} ${t('sub_trial_days')}` : ''}</p>
                 {plan.description && <p className="text-sm mt-2">{plan.description}</p>}
-                <ul className="my-3 text-sm space-y-1">{features.map(([key]) => <li key={key}>✓ {t(`f_${key}`) === `f_${key}` ? key.split('_').join(' ') : t(`f_${key}`)}</li>)}</ul>
+                <ul className="my-3 text-sm space-y-1">{features.map(([key]) => <li key={key} className="flex items-center gap-1.5"><Check size={14} className="shrink-0" />{t(`f_${key}`) === `f_${key}` ? key.split('_').join(' ') : t(`f_${key}`)}</li>)}</ul>
                 {!!limits.length && <p className="text-sm text-mu mb-3">{limits.map(([key, value]) => `${key.replace('max_', '')}: ${value}`).join(' · ')}</p>}
                 <button className="btn mt-auto" disabled={!canManage || alreadySelected || requestPlan.isPending} onClick={() => requestPlan.mutate(plan.id)}>
                   {alreadySelected ? t(latestSub?.status === 'pending' ? 'sub_requested' : 'sub_current') : t('sub_choose_plan')}

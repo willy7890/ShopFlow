@@ -4,6 +4,7 @@ import { createPasswordHash } from '../domain/credentials.ts'
 import {
   employeeInput,
   employeeRole,
+  normalizePhoneNumber,
   storeInput,
   type EmployeeInput,
   type EmployeeRole,
@@ -15,7 +16,8 @@ import { assertActiveWorkspace, assertPermission } from './workspace.ts'
 export interface Employee {
   id: string
   displayName: string
-  username: string
+  /** Sign-in identifier: the employee phone number (stored in users.username). */
+  phone: string
   role: string
   isActive: number
   stores: string
@@ -88,7 +90,7 @@ export async function listEmployees(
 ): Promise<Employee[]> {
   await assertPermission(database, workspace, 'manage_employees')
   return database.getAllAsync<Employee>(
-    `SELECT users.id, users.display_name AS displayName, users.username,
+    `SELECT users.id, users.display_name AS displayName, users.username AS phone,
        users.role, users.is_active AS isActive,
        COALESCE(GROUP_CONCAT(DISTINCT stores.name), '') AS stores,
        COALESCE(GROUP_CONCAT(DISTINCT stores.id), '') AS storeIds,
@@ -123,6 +125,16 @@ export async function createEmployee(
     throw new Error('Choose only active stores belonging to this business.')
   }
 
+  // The phone number replaces the username, so two employees with the same
+  // name can never collide: it is stored as the sign-in identifier.
+  const phone = normalizePhoneNumber(parsed.data.phone)
+  const duplicatePhone = await database.getFirstAsync<{ id: string }>(
+    'SELECT id FROM users WHERE business_id = ? AND username = ? COLLATE NOCASE',
+    workspace.businessId,
+    phone,
+  )
+  if (duplicatePhone) throw new Error('That phone number is already used by another account in this business.')
+
   const userId = createId()
   const now = new Date().toISOString()
   const credentials = await createPasswordHash(parsed.data.password, createId())
@@ -136,7 +148,7 @@ export async function createEmployee(
       workspace.businessId,
       parsed.data.displayName,
       parsed.data.role,
-      parsed.data.username.trim().toLowerCase(),
+      phone,
       credentials.salt,
       credentials.hash,
       credentials.iterations,

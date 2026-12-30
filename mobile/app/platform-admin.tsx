@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useSQLiteContext } from 'expo-sqlite'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { Button, Card, LanguageSelector, LoadingState, PageTitle, Screen } from '@/src/components/NativeUi'
+import { Button, Card, LoadingState, PageTitle, Screen } from '@/src/components/NativeUi'
 import { isPlatformAdmin } from '@/src/domain/platformAdmin'
 import { formatNumber } from '@/src/i18n/format'
 import { fetchCurrentUser, logoutOnline } from '@/src/services/api'
@@ -79,7 +79,6 @@ export default function PlatformAdminScreen() {
 
   return (
     <Screen>
-      <LanguageSelector />
       <PageTitle title={t('platformAdmin.title')} subtitle={t('platformAdmin.subtitle')} />
       {authorized === false ? (
         <Card>

@@ -30,9 +30,9 @@ function Pos() {
   const add = (vid: number): string => {
     const r = rows.find((x) => x.v.id === vid); if (!r) return ''
     const name = `${r.p.name} ${r.v.label}`.trim(), l = cart.find((x) => x.variantId === vid)
-    if ((l?.qty ?? 0) + 1 > r.v.stock) { notify(t('x_stock')); return `✕ ${name} — ${t('sc_nostock')}` }
+    if ((l?.qty ?? 0) + 1 > r.v.stock) { notify(t('x_stock')); return `${name} — ${t('sc_nostock')}` }
     setCart(l ? cart.map((x) => (x.variantId === vid ? { ...x, qty: x.qty + 1 } : x)) : [...cart, { variantId: vid, name, qty: 1, price: r.v.sell, discount: 0 }]); setUnk('')
-    return `✓ ${name} — ${tzs(r.v.sell)}`
+    return `${name} — ${tzs(r.v.sell)}`
   }
   const byCode = (c: string) => { const r = rows.find((x) => x.v.barcode === c); if (r) return add(r.v.id); setUnk(c); return `${t('x_unk')} ${c}` }
   const filtered = rows.filter(({ p, v }) => (!cat || subIds(cats.data ?? [], cat).includes(p.categoryId)) && (!q || `${p.name} ${v.label} ${v.barcode}`.toLowerCase().includes(q.toLowerCase())))

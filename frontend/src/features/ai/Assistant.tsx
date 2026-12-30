@@ -5,6 +5,7 @@ import type { AiAnswer } from '@/api/types'
 import { useT } from '@/i18n'
 import { Chip, PageHeader } from '@/components/ui'
 import { cn } from '@/lib/utils'
+import { Plus } from 'lucide-react'
 
 interface Msg { role: 'u' | 'a'; text: string; answer?: AiAnswer }
 interface Chat { id: number; title: string; msgs: Msg[] }
@@ -26,7 +27,7 @@ export default function Assistant() {
       <PageHeader title={t('nav').ai} />
       <div className="grid md:grid-cols-[220px_1fr] gap-5 items-start">
         <div className="flex md:flex-col gap-1 overflow-x-auto">
-          <button className="btn btn-ghost !min-h-[40px] whitespace-nowrap" onClick={() => { const id = Date.now(); setChats([{ id, title: '', msgs: [] }, ...chats]); setCur(id) }}>+ {t('a_new')}</button>
+          <button className="btn btn-ghost !min-h-[40px] whitespace-nowrap" onClick={() => { const id = Date.now(); setChats([{ id, title: '', msgs: [] }, ...chats]); setCur(id) }}><Plus size={16} />{t('a_new')}</button>
           {chats.map((c) => <button key={c.id} onClick={() => setCur(c.id)} className={cn('text-left px-3 min-h-[36px] rounded-lg text-sm font-semibold truncate max-w-[200px]', cur === c.id ? 'bg-ac/15 text-tx' : 'text-mu')}>{c.title || t('a_new')}</button>)}
         </div>
         <div>

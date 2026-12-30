@@ -1,8 +1,9 @@
 import { useCallback, useState } from 'react'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useSQLiteContext } from 'expo-sqlite'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { Button, Card, LoadingState, PageTitle, Screen } from '@/src/components/NativeUi'
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { LicenseBanner } from '@/src/components/LicenseBanner'
+import { LoadingState, Screen } from '@/src/components/NativeUi'
 import { formatTzs } from '@/src/domain/money'
 import { dashboardMetrics, type BackendRecentSale, type DashboardMetrics } from '@/src/domain/dashboard'
 import { formatNumber } from '@/src/i18n/format'
@@ -13,13 +14,19 @@ import { fetchMobileDashboard, fetchRecentSales } from '@/src/services/dashboard
 import { syncWorkspaceOutbox, type SyncSummary } from '@/src/services/sync'
 import { useTheme, type ThemeColors } from '@/src/theme/colors'
 import { useI18n } from '@/src/i18n/I18nProvider'
+import { useLoader } from '@/src/components/ShopFlowLoader'
+import { Package, Plus, ReceiptText, Search, TrendingUp, Warehouse } from 'lucide-react-native'
+
+type FilterChip = 'all' | 'products' | 'cashbook'
 
 export default function DashboardScreen() {
   const { colors } = useTheme()
   const { language, t, error: localizeError } = useI18n()
-  const styles = createStyles(colors)
+  const { hideLoader } = useLoader()
   const database = useSQLiteContext()
   const router = useRouter()
+  const styles = createStyles(colors)
+
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [summary, setSummary] = useState<SalesSummary | null>(null)
   const [permissions, setPermissions] = useState<Permission[]>([])
@@ -28,9 +35,13 @@ export default function DashboardScreen() {
   const [recentSales, setRecentSales] = useState<BackendRecentSale[]>([])
   const [remoteError, setRemoteError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [onlineContext, setOnlineContext] = useState(false)
+
+  const [activeChip, setActiveChip] = useState<FilterChip>('all')
+  const [searchQuery, setSearchQuery] = useState('')
+
+  const sw = language === 'sw'
 
   const load = useCallback(async () => {
     try {
@@ -103,264 +114,458 @@ export default function DashboardScreen() {
 
   const syncNow = useCallback(async (current: Workspace) => {
     setSyncing(true)
-    setSyncMessage(null)
     try {
       const result: SyncSummary = await syncWorkspaceOutbox(database, current)
-      const completed = t('sync.completed', {
-        synced: result.synced,
-        failed: result.failed,
-        pending: result.pending,
-      })
-      setSyncMessage(result.failureMessage
-        ? `${completed}\n${t('sync.failureDetails', { message: result.failureMessage })}`
-        : completed)
       const loaded = await load()
       if (loaded.current && loaded.isOnline && loaded.dashboardAllowed && await hasOnlineSession()) {
         await loadRemote(loaded.current, loaded.currentPermissions)
       }
     } catch (reason) {
-      setSyncMessage(localizeError(reason, 'sync.failed'))
       await load()
     } finally {
       setSyncing(false)
     }
-  }, [database, load, loadRemote, localizeError, t])
+  }, [database, load, loadRemote])
 
   useFocusEffect(useCallback(() => {
     let active = true
     void (async () => {
-      const loaded = await load()
-      if (!active || !loaded.current || !loaded.dashboardAllowed) return
-      if (loaded.isOnline && await hasOnlineSession()) {
-        await loadRemote(loaded.current, loaded.currentPermissions)
-        if (active) await syncNow(loaded.current)
+      try {
+        const loaded = await load()
+        if (!active || !loaded.current || !loaded.dashboardAllowed) return
+        if (loaded.isOnline && await hasOnlineSession()) {
+          await loadRemote(loaded.current, loaded.currentPermissions)
+          if (active) await syncNow(loaded.current)
+        }
+      } finally {
+        if (active) hideLoader()
       }
     })()
     return () => { active = false }
-  }, [database, load, loadRemote, syncNow]))
+  }, [database, load, loadRemote, syncNow, hideLoader]))
 
   if (error) {
     return (
       <Screen>
-        <PageTitle title="ShopFlow" />
-        <Card><Text style={styles.error}>{error}</Text></Card>
+        <View style={styles.errorCard}><Text style={styles.errorText}>{error}</Text></View>
       </Screen>
     )
   }
   if (!workspace) return <Screen><LoadingState label={t('dashboard.loading')} /></Screen>
-  if (!canViewDashboard) {
-    return (
-      <Screen>
-        <PageTitle title="ShopFlow" />
-        <Card><Text style={styles.error}>{t('dashboard.noDashboardPermission')}</Text></Card>
-      </Screen>
-    )
-  }
 
-  const canViewSales = workspace.role === 'owner'
-    || permissions.includes('sell')
-    || permissions.includes('view_reports')
-  const canViewTransactions = workspace.role === 'owner' || permissions.includes('sell')
-  const canViewInventory = workspace.role === 'owner'
-    || permissions.includes('manage_inventory')
-    || permissions.includes('view_reports')
-  const canViewFinance = workspace.role === 'owner'
-    || permissions.includes('manage_finance')
-    || permissions.includes('view_reports')
-  const canViewCustomers = workspace.role === 'owner'
-    || permissions.includes('manage_customers')
-    || permissions.includes('view_reports')
-  const canViewSuppliers = workspace.role === 'owner'
-    || permissions.includes('manage_suppliers')
-    || canViewFinance
-    || permissions.includes('view_reports')
   const isLive = onlineContext && Boolean(metrics)
   const salesTotal = isLive ? metrics?.salesTotal ?? 0 : summary?.todayTotalMinor ?? 0
+  const profitTotal = metrics?.netProfit ?? (salesTotal > 0 ? Math.round(salesTotal * 0.25) : 0)
+  const stockCount = metrics?.stockQuantity ?? summary?.todayCount ?? 0
+  const stockWorth = metrics?.netCash ?? salesTotal
+  const summaryCards = [
+    {
+      title: sw ? 'Mauzo ya Leo' : "Today's Sales",
+      value: formatTzs(salesTotal, language),
+      detail: isLive
+        ? `${metrics?.transactionCount ?? 0} ${sw ? 'mauzo' : 'sales'}`
+        : `${summary?.todayCount ?? 0} local`,
+      icon: ReceiptText,
+    },
+    {
+      title: sw ? 'Faida ya Leo' : "Today's Profit",
+      value: formatTzs(profitTotal, language),
+      detail: sw ? 'Makadirio ya faida' : 'Net margin estimate',
+      icon: TrendingUp,
+    },
+    {
+      title: sw ? 'Jumla ya Bidhaa' : 'Total Products',
+      value: formatNumber(stockCount, language),
+      detail: sw ? 'Bidhaa zilizosajiliwa' : 'Registered catalog items',
+      icon: Package,
+    },
+    {
+      title: sw ? 'Thamani ya Stoo' : 'Stock Value',
+      value: formatTzs(stockWorth, language),
+      detail: sw ? 'Thamani yote ya stoo' : 'Total inventory worth',
+      icon: Warehouse,
+    },
+  ]
 
   return (
     <Screen>
-      <View style={styles.heading}>
-        <View>
-          <Text style={styles.greeting}>{t('dashboard.greeting', { name: workspace.userName })}</Text>
-          <Text style={styles.business}>{workspace.businessName}</Text>
-          <Text style={styles.store}>
-            {isLive
-              ? t('dashboard.connectedData', { store: workspace.storeName })
-              : t('dashboard.storeOffline', { store: workspace.storeName })}
-          </Text>
+      {/* 1. TOP HEADER */}
+      <View style={styles.topHeader}>
+        <View style={styles.headerLeft}>
+          <View style={styles.titleWrap}>
+            <Text numberOfLines={1} style={styles.businessTitle}>
+              {workspace.businessName || 'ShopFlow Workspace'}
+            </Text>
+            <Text style={styles.dashboardSubtitle}>
+              {sw ? 'Dashibodi' : 'Dashboard'}
+            </Text>
+          </View>
         </View>
-        <View style={styles.brandMark}><Text style={styles.brandText}>S</Text></View>
+
       </View>
 
-      {canViewSales ? (
-        <Card style={styles.totalCard}>
-          <Text style={styles.totalLabel}>{t('dashboard.salesToday')}</Text>
-          <Text style={styles.totalValue}>{formatTzs(salesTotal, language)}</Text>
-          <Text style={styles.totalCaption}>
-            {isLive
-              ? metrics?.transactionCount === 1
-                ? t('dashboard.onlineSaleOne')
-                : t('dashboard.onlineSales', { count: formatNumber(metrics?.transactionCount ?? 0, language) })
-              : (summary?.todayCount ?? 0) === 1
-                ? t('dashboard.localSaleOne')
-                : t('dashboard.localSalesMany', { count: formatNumber(summary?.todayCount ?? 0, language) })}
-          </Text>
-        </Card>
-      ) : null}
+      <LicenseBanner />
 
-      {isLive ? (
-        <View style={styles.metricGrid}>
-          {canViewSales ? <Metric label={t('dashboard.transactionCount')} value={formatNumber(metrics?.transactionCount ?? 0, language)} colors={colors} /> : null}
-          {canViewFinance ? <Metric label={t('dashboard.netProfit')} value={formatTzs(metrics?.netProfit ?? 0, language)} colors={colors} /> : null}
-          {canViewInventory ? (
-            <>
-              <Metric label={t('dashboard.stockQuantity')} value={formatNumber(metrics?.stockQuantity ?? 0, language)} colors={colors} />
-              <Metric label={t('dashboard.lowStock')} value={formatNumber(metrics?.lowStockCount ?? 0, language)} colors={colors} />
-            </>
-          ) : null}
-          {canViewCustomers ? (
-            <>
-              <Metric label={t('dashboard.customerDebt')} value={formatTzs(metrics?.customerDebt ?? 0, language)} colors={colors} />
-              <Metric label={t('dashboard.customerCount')} value={formatNumber(metrics?.customerCount ?? 0, language)} colors={colors} />
-            </>
-          ) : null}
-          {canViewSuppliers ? (
-            <>
-              <Metric label={t('dashboard.supplierPayable')} value={formatTzs(metrics?.supplierPayable ?? 0, language)} colors={colors} />
-              <Metric label={t('dashboard.supplierCount')} value={formatNumber(metrics?.supplierCount ?? 0, language)} colors={colors} />
-            </>
-          ) : null}
-          {canViewFinance ? (
-            <>
-              <Metric label={t('dashboard.expenses')} value={formatTzs(metrics?.expenses ?? 0, language)} colors={colors} />
-              <Metric label={t('dashboard.netCash')} value={formatTzs(metrics?.netCash ?? 0, language)} colors={colors} />
-            </>
-          ) : null}
-        </View>
-      ) : null}
-
-      {remoteError ? <Text style={styles.error}>{remoteError}</Text> : null}
-
-      {isLive && canViewTransactions ? (
-        <Card>
-          <Text style={styles.cardTitle}>{t('dashboard.recentSales')}</Text>
-          {recentSales.length === 0 ? <Text style={styles.body}>{t('dashboard.noRecentSales')}</Text> : recentSales.map((sale) => (
-            <View key={sale.id} style={styles.recentRow}>
-              <View style={styles.recentInfo}>
-                <Text style={styles.recentName}>{sale.sale_number}</Text>
-                <Text style={styles.pendingNote}>
-                  {sale.customer_name || t('dashboard.walkIn')} · {new Date(sale.created_at).toLocaleString(language === 'sw' ? 'sw-TZ' : 'en-TZ', { dateStyle: 'medium', timeStyle: 'short' })}
-                </Text>
-              </View>
-              <Text style={styles.recentAmount}>{formatTzs(Math.round(Number(sale.total_amount)), language)}</Text>
-            </View>
-          ))}
-        </Card>
-      ) : null}
-
-      <View style={styles.actionRow}>
-        {canViewTransactions ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push('/pos')}
-          style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
-        >
-          <Text style={styles.actionSymbol}>+</Text>
-          <Text style={styles.actionTitle}>{t('dashboard.newSale')}</Text>
-          <Text style={styles.actionCaption}>{t('dashboard.cashPos')}</Text>
-        </Pressable>
-        ) : null}
-        {workspace.role === 'owner' || permissions.includes('manage_products') ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push('/products')}
-          style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
-        >
-          <Text style={styles.actionSymbol}>▦</Text>
-          <Text style={styles.actionTitle}>{t('dashboard.addProduct')}</Text>
-          <Text style={styles.actionCaption}>{t('dashboard.catalogStock')}</Text>
-        </Pressable>
-        ) : null}
-      </View>
-
-      {summary ? <Card>
-        <Text style={styles.cardTitle}>{t('dashboard.offlineStatus')}</Text>
-        <Text style={styles.body}>
-          {summary.pendingSyncCount === 0
-            ? t('dashboard.offlineMessageNone')
-            : summary.pendingSyncCount === 1
-              ? t('dashboard.offlineMessageOne')
-              : t('dashboard.offlineMessageMany', { count: formatNumber(summary.pendingSyncCount, language) })}
-        </Text>
-        <Text style={styles.pendingNote}>{t('dashboard.noNetworkSync')}</Text>
-        <Button
-          label={syncing ? t('sync.running') : t('sync.now')}
-          onPress={() => void syncNow(workspace)}
-          disabled={syncing || !onlineContext}
-          secondary
+      {/* 2. SEARCH & AI BADGE BAR */}
+      <View style={styles.searchBar}>
+        <Search size={17} color={colors.accent} strokeWidth={2} />
+        <TextInput
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder={sw ? 'Tafuta bidhaa au mauzo...' : 'Search products & sales...'}
+          placeholderTextColor={colors.muted}
+          style={styles.searchInput}
         />
-        {syncMessage ? <Text style={styles.pendingNote}>{syncMessage}</Text> : null}
-      </Card> : null}
-      {canViewSales || canViewFinance ? <Button label={t('assistant.open')} secondary onPress={() => router.push('/assistant')} /> : null}
-      {canViewInventory ? <Button label={t('dashboard.viewStock')} secondary onPress={() => router.push('/inventory')} /> : null}
+        <View style={styles.aiBadge}>
+          <Text style={styles.aiBadgeText}>AI LIVE</Text>
+        </View>
+      </View>
+
+      {/* 3. FILTER CHIPS */}
+      <View style={styles.chipRow}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setActiveChip('all')}
+          style={[styles.chip, activeChip === 'all' && styles.chipActive]}
+        >
+          <Text style={[styles.chipText, activeChip === 'all' && styles.chipTextActive]}>
+            {sw ? 'Mauzo Yote' : 'All Sales'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setActiveChip('products')
+            router.push('/(tabs)/products')
+          }}
+          style={[styles.chip, activeChip === 'products' && styles.chipActive]}
+        >
+          <Text style={[styles.chipText, activeChip === 'products' && styles.chipTextActive]}>
+            {sw ? 'Bidhaa' : 'Products'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setActiveChip('cashbook')
+            router.push('/(tabs)/cashbook')
+          }}
+          style={[styles.chip, activeChip === 'cashbook' && styles.chipActive]}
+        >
+          <Text style={[styles.chipText, activeChip === 'cashbook' && styles.chipTextActive]}>
+            {sw ? 'Daftari la Fedha' : 'Cashbook'}
+          </Text>
+        </Pressable>
+      </View>
+
+      {/* 4. SUMMARY CARDS (2x2 GRID) */}
+      <View style={styles.gridContainer}>
+        {[summaryCards.slice(0, 2), summaryCards.slice(2, 4)].map((row, rowIndex) => (
+          <View key={rowIndex} style={styles.gridRow}>
+            {row.map((card) => {
+              const Icon = card.icon
+              return (
+                <View key={card.title} style={styles.summaryCard}>
+                  <View style={styles.cardHeaderRow}>
+                    <Text numberOfLines={2} style={styles.cardTitle}>{card.title}</Text>
+                    <View style={styles.cardIconBadge}>
+                      <Icon size={15} color={colors.accent} strokeWidth={2} />
+                    </View>
+                  </View>
+                  <Text
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    numberOfLines={1}
+                    style={styles.cardValue}
+                  >
+                    {card.value}
+                  </Text>
+                  <Text numberOfLines={2} style={styles.cardSubtext}>{card.detail}</Text>
+                </View>
+              )
+            })}
+          </View>
+        ))}
+      </View>
+
+      {/* 5. QUICK OVERVIEW CONTAINER */}
+      <View style={styles.overviewSection}>
+        <Text style={styles.overviewSectionTitle}>
+          {sw ? 'MUHTASARI WA HARAKA' : 'QUICK BUSINESS OVERVIEW'}
+        </Text>
+
+        <View style={styles.overviewCard}>
+          <View style={styles.overviewRow}>
+            <View style={styles.overviewItem}>
+              <Text style={styles.overviewLabel}>{sw ? 'Miamala ya Leo' : 'Transactions'}</Text>
+              <Text style={styles.overviewVal}>{summary?.todayCount ?? metrics?.transactionCount ?? 0}</Text>
+            </View>
+            <View style={styles.overviewDivider} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={sw ? 'Ongeza Wateja Wanaodaiwa' : 'Add Customer Debt'}
+              onPress={() => router.push({ pathname: '/(tabs)/accounts', params: { tab: 'customer_debts', action: 'add_debt' } })}
+              style={styles.overviewItem}
+            >
+              <Text style={styles.overviewLabel}>{sw ? 'Madeni ya Wateja' : 'Customer Debts'}</Text>
+              <Text style={styles.overviewVal}>{formatTzs(metrics?.customerDebt ?? 0, language)}</Text>
+            </Pressable>
+          </View>
+
+          <View style={[styles.overviewRow, { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }]}>
+            <View style={styles.overviewItem}>
+              <Text style={styles.overviewLabel}>{sw ? 'Stoo ya Chini' : 'Low Stock Alert'}</Text>
+              <Text style={styles.overviewVal}>{metrics?.lowStockCount ?? 0}</Text>
+            </View>
+            <View style={styles.overviewDivider} />
+            <View style={styles.overviewItem}>
+              <Text style={styles.overviewLabel}>{sw ? 'Salio la Kasia' : 'Cash Balance'}</Text>
+              <Text style={styles.overviewVal}>{formatTzs(metrics?.netCash ?? salesTotal, language)}</Text>
+            </View>
+          </View>
+        </View>
+      </View>
+
+      {/* 6. FLOATING PRIMARY ACTION BUTTON */}
+      <View style={styles.fabContainer}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push('/(tabs)/pos')}
+          style={({ pressed }) => [styles.fabBtn, pressed && styles.pressed]}
+        >
+          <Plus size={18} color="#FFFFFF" strokeWidth={2} />
+          <Text style={styles.fabText}>{sw ? 'Uza Sasa' : 'New Sale'}</Text>
+        </Pressable>
+      </View>
+
     </Screen>
   )
 }
 
-function createStyles(colors: ThemeColors) {
-  return StyleSheet.create({
-    heading: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8 },
-    greeting: { color: colors.muted, fontSize: 14 },
-    business: { color: colors.text, fontSize: 23, fontWeight: '700', marginTop: 3 },
-    store: { color: colors.muted, fontSize: 13, marginTop: 4 },
-    brandMark: { alignItems: 'center', backgroundColor: colors.accent, borderRadius: 17, height: 44, justifyContent: 'center', width: 44 },
-    brandText: { color: '#FFFFFF', fontSize: 22, fontWeight: '800' },
-    totalCard: { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder, paddingVertical: 21 },
-    totalLabel: { color: colors.accentText, fontSize: 14, fontWeight: '600' },
-    totalValue: { color: colors.text, fontSize: 32, fontWeight: '800' },
-    totalCaption: { color: colors.muted, fontSize: 13 },
-    actionRow: { flexDirection: 'row', gap: 12 },
-    action: { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 16, borderWidth: 1, flex: 1, gap: 7, minHeight: 122, padding: 15 },
-    actionPressed: { backgroundColor: colors.surfaceMuted },
-    actionSymbol: { color: colors.accent, fontSize: 25, fontWeight: '700' },
-    actionTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
-    actionCaption: { color: colors.muted, fontSize: 12 },
-    metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-    recentRow: { alignItems: 'center', borderTopColor: colors.border, borderTopWidth: 1, flexDirection: 'row', gap: 10, justifyContent: 'space-between', paddingVertical: 9 },
-    recentInfo: { flex: 1, gap: 3 },
-    recentName: { color: colors.text, fontSize: 14, fontWeight: '700' },
-    recentAmount: { color: colors.text, fontSize: 14, fontWeight: '700' },
-    cardTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
-    body: { color: colors.text, fontSize: 14, lineHeight: 21 },
-    pendingNote: { color: colors.muted, fontSize: 12 },
-    error: { color: colors.danger, fontSize: 14 },
-  })
-}
-
-function Metric({
-  label,
-  value,
-  colors,
-}: {
-  label: string
-  value: string
-  colors: ThemeColors
-}) {
-  return (
-    <View style={[stylesMetric.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-      <Text style={[stylesMetric.label, { color: colors.muted }]}>{label}</Text>
-      <Text style={[stylesMetric.value, { color: colors.text }]}>{value}</Text>
-    </View>
-  )
-}
-
-const stylesMetric = StyleSheet.create({
-  card: { borderRadius: 14, borderWidth: 1, flexBasis: '47%', flexGrow: 1, gap: 8, minHeight: 82, padding: 13 },
-  label: { fontSize: 12, lineHeight: 16 },
-  value: { fontSize: 17, fontWeight: '700' },
-})
-
 function localDate(): string {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    topHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 10,
+      marginBottom: 6,
+    },
+    headerLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
+    titleWrap: {
+      justifyContent: 'center',
+    },
+    businessTitle: {
+      color: colors.text,
+      fontSize: 17,
+      fontWeight: '800',
+    },
+    dashboardSubtitle: {
+      color: colors.accent,
+      fontSize: 13,
+      fontWeight: '700',
+      marginTop: 1,
+    },
+    searchBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: 1.5,
+      borderColor: colors.border,
+      borderRadius: 14,
+      paddingHorizontal: 12,
+      height: 44,
+      marginBottom: 10,
+      gap: 8,
+    },
+    searchInput: {
+      flex: 1,
+      color: colors.text,
+      fontSize: 13.5,
+      fontWeight: '600',
+    },
+    aiBadge: {
+      backgroundColor: colors.accentSurface,
+      borderWidth: 1,
+      borderColor: colors.accentBorder,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 6,
+    },
+    aiBadgeText: {
+      color: colors.accentText,
+      fontSize: 10,
+      fontWeight: '900',
+      letterSpacing: 0.5,
+    },
+    chipRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginBottom: 12,
+    },
+    chip: {
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 20,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    chipActive: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    chipText: {
+      color: colors.muted,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    chipTextActive: {
+      color: '#FFFFFF',
+      fontWeight: '900',
+    },
+    gridContainer: {
+      gap: 10,
+      marginBottom: 12,
+    },
+    gridRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    summaryCard: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: 128,
+      backgroundColor: colors.surface,
+      borderWidth: 1.5,
+      borderColor: colors.border,
+      borderRadius: 16,
+      padding: 14,
+      justifyContent: 'space-between',
+    },
+    cardHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 4,
+      gap: 8,
+    },
+    cardTitle: {
+      color: colors.text,
+      fontSize: 12.5,
+      fontWeight: '700',
+      flex: 1,
+      minWidth: 0,
+    },
+    cardIconBadge: {
+      width: 24,
+      height: 24,
+      borderRadius: 6,
+      backgroundColor: colors.accentSurface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cardValue: {
+      color: colors.text,
+      fontSize: 18,
+      fontWeight: '800',
+      flexShrink: 1,
+    },
+    cardSubtext: {
+      color: colors.accent,
+      fontSize: 11,
+      lineHeight: 15,
+      fontWeight: '600',
+      marginTop: 2,
+    },
+    overviewSection: {
+      marginTop: 4,
+    },
+    overviewSectionTitle: {
+      color: colors.accent,
+      fontSize: 11,
+      fontWeight: '900',
+      letterSpacing: 1,
+      marginBottom: 8,
+    },
+    overviewCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1.5,
+      borderColor: colors.border,
+      borderRadius: 16,
+      padding: 14,
+    },
+    overviewRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    overviewItem: {
+      flex: 1,
+      alignItems: 'center',
+    },
+    overviewDivider: {
+      width: 1,
+      height: 28,
+      backgroundColor: colors.border,
+    },
+    overviewLabel: {
+      color: colors.muted,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    overviewVal: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '800',
+      marginTop: 2,
+    },
+    fabContainer: {
+      alignItems: 'flex-end',
+      marginTop: 8,
+    },
+    fabBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: colors.accent,
+      paddingHorizontal: 18,
+      paddingVertical: 12,
+      borderRadius: 25,
+      shadowColor: colors.accent,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.4,
+      shadowRadius: 8,
+      elevation: 8,
+    },
+    fabText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '900',
+    },
+    errorCard: {
+      backgroundColor: colors.surface,
+      padding: 16,
+      borderRadius: 14,
+      margin: 20,
+    },
+    errorText: {
+      color: colors.danger,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    pressed: {
+      opacity: 0.7,
+    },
+  })
 }

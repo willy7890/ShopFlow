@@ -117,7 +117,7 @@ function ProductForm({ initial, cats, onDone }: { initial: Product | null; cats:
               {many && <button type="button" className="lnk" onClick={() => arr.remove(i)}>{t('p_del')}</button>}
             </div>)
         })}
-        <button type="button" className="lnk" onClick={() => arr.append({ label: '', barcode: '', sku: '', buy: 0, sell: 0, stock: 0, min: 0 })}>{t('p_addv')}</button>
+        <button type="button" className="lnk" onClick={() => arr.append({ label: '', barcode: '', sku: '', buy: 0, sell: 0, stock: 0, min: 0 })}><span className="inline-flex items-center gap-1"><Plus size={14} />{t('p_addv')}</span></button>
         <p className="text-sm text-mu border border-dashed border-bd rounded-lg p-2 my-3">{t('p_note')} {t('p_bcn')}</p>
         {m.error && <p className="text-er text-sm mb-2" role="alert">{(m.error as Error).message}</p>}
         <div className="flex gap-3"><button type="button" className="btn btn-ghost" onClick={onDone}>{t('p_cancel')}</button><button className="btn flex-1" disabled={m.isPending}>{m.isPending ? t('wait') : t('p_save')}</button></div>

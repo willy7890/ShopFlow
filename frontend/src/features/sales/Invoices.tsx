@@ -8,6 +8,7 @@ import { Field, PageHeader, QueryState, Table, useNotify } from '@/components/ui
 import { Receipt } from '@/features/pos/Receipt'
 import { StatusChip } from './Sales'
 import { lineTotal } from '@/lib/cart'
+import { ArrowLeft } from 'lucide-react'
 import { tzs } from '@/lib/utils'
 
 /** Completed financial records are never edited: use void with a reason (which restores stock and creates a refund entry). */
@@ -19,7 +20,7 @@ export default function Invoices() {
   const list = (q.data ?? []).filter((s) => (!search || s.no.toLowerCase().includes(search.toLowerCase())) && (!from || s.date >= from) && (!to || s.date <= to))
   if (open) return (
     <div className="max-w-[640px]">
-      <button className="lnk" onClick={() => setOpen(null)}>‹ {t('ret')}</button><PageHeader title={open.no} />
+      <button className="lnk" onClick={() => setOpen(null)}><span className="inline-flex items-center gap-1"><ArrowLeft size={14} />{t('ret')}</span></button><PageHeader title={open.no} />
       <p className="text-mu mb-3">{open.date} · {open.customer || t('walk')} · {open.methods.map((m) => t('x_' + m)).join(', ')}</p>
       <div className="border border-bd rounded-xl bg-sf divide-y divide-bd mb-4 text-sm">
         {(open.items.length ? open.items : []).map((l, i) => <div key={i} className="flex justify-between p-3"><span>{l.qty}× {l.name}</span><b>{tzs(lineTotal(l))}</b></div>)}

@@ -12,6 +12,7 @@ from app.modules.reports.router import router as reports_router
 from app.modules.sales.router import router as sales_router
 from app.modules.sync.router import router as sync_router
 from app.modules.subscriptions.router import router as subscriptions_router
+from app.modules.licenses.router import router as licenses_router
 
 api_router = APIRouter()
 api_router.include_router(auth_router, prefix="/auth", tags=["authentication"])
@@ -27,3 +28,4 @@ api_router.include_router(reports_router, prefix="/reports", tags=["reports and 
 api_router.include_router(sales_router, prefix="/sales", tags=["sales and pos"])
 api_router.include_router(sync_router, prefix="/sync", tags=["offline synchronization"])
 api_router.include_router(subscriptions_router, prefix="/subscriptions", tags=["subscriptions and platform administration"])
+api_router.include_router(licenses_router, prefix="/licenses", tags=["device activation & licenses"])

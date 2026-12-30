@@ -475,6 +475,91 @@ CROSS JOIN (
 WHERE users.role = 'owner';
 `
 
+const PHASE_THIRTEEN_SCHEMA = `
+ALTER TABLE customers ADD COLUMN alt_phone TEXT NOT NULL DEFAULT '';
+ALTER TABLE customers ADD COLUMN email TEXT NOT NULL DEFAULT '';
+ALTER TABLE customers ADD COLUMN address TEXT NOT NULL DEFAULT '';
+ALTER TABLE customers ADD COLUMN customer_type TEXT NOT NULL DEFAULT 'regular';
+ALTER TABLE customers ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS change_refunds (
+  id TEXT PRIMARY KEY NOT NULL,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  sale_id TEXT NOT NULL UNIQUE REFERENCES sales(id) ON DELETE CASCADE,
+  customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  sale_total_minor INTEGER NOT NULL CHECK (sale_total_minor >= 0),
+  amount_received_minor INTEGER NOT NULL CHECK (amount_received_minor >= 0),
+  change_due_minor INTEGER NOT NULL CHECK (change_due_minor >= 0),
+  change_returned_minor INTEGER NOT NULL DEFAULT 0 CHECK (change_returned_minor >= 0),
+  status TEXT NOT NULL CHECK (status IN ('returned', 'partially_returned', 'pending')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_change_refunds_store ON change_refunds(business_id, store_id, status);
+
+CREATE TABLE IF NOT EXISTS change_refund_payments (
+  id TEXT PRIMARY KEY NOT NULL,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  refund_id TEXT NOT NULL REFERENCES change_refunds(id) ON DELETE CASCADE,
+  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+  payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'mobile_money', 'bank', 'other')),
+  mno_provider TEXT,
+  reference TEXT NOT NULL DEFAULT '',
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_change_refund_payments ON change_refund_payments(business_id, store_id, refund_id);
+`
+
+const PHASE_FOURTEEN_SCHEMA = `
+ALTER TABLE cashbook_entries ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash';
+ALTER TABLE cashbook_entries ADD COLUMN mno_provider TEXT;
+ALTER TABLE cashbook_entries ADD COLUMN transfer_target_account TEXT;
+ALTER TABLE cashbook_entries ADD COLUMN transfer_pair_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_cashbook_method ON cashbook_entries(business_id, store_id, payment_method);
+`
+
+const PHASE_FIFTEEN_SCHEMA = `
+CREATE TABLE purchases (
+  id TEXT PRIMARY KEY NOT NULL,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  supplier_id TEXT NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+  purchase_number TEXT NOT NULL,
+  supplier_reference TEXT NOT NULL DEFAULT '',
+  total_minor INTEGER NOT NULL CHECK (total_minor >= 0),
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (business_id, store_id, purchase_number)
+);
+CREATE UNIQUE INDEX idx_purchases_supplier_reference
+  ON purchases(business_id, store_id, supplier_id, supplier_reference)
+  WHERE supplier_reference <> '';
+CREATE INDEX idx_purchases_store_created
+  ON purchases(business_id, store_id, created_at DESC);
+
+CREATE TABLE purchase_items (
+  id TEXT PRIMARY KEY NOT NULL,
+  purchase_id TEXT NOT NULL REFERENCES purchases(id) ON DELETE RESTRICT,
+  variant_id TEXT REFERENCES product_variants(id) ON DELETE SET NULL,
+  product_name_snapshot TEXT NOT NULL,
+  variant_name_snapshot TEXT NOT NULL,
+  sku_snapshot TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  unit_cost_minor INTEGER NOT NULL CHECK (unit_cost_minor >= 0),
+  line_total_minor INTEGER NOT NULL CHECK (line_total_minor >= 0)
+);
+CREATE INDEX idx_purchase_items_purchase ON purchase_items(purchase_id);
+
+ALTER TABLE supplier_ledger
+  ADD COLUMN purchase_id TEXT REFERENCES purchases(id) ON DELETE RESTRICT;
+CREATE UNIQUE INDEX idx_supplier_ledger_purchase
+  ON supplier_ledger(purchase_id)
+  WHERE purchase_id IS NOT NULL;
+`
+
 export async function migrateDatabase(database: SQLiteDatabase): Promise<void> {
   await database.execAsync('PRAGMA foreign_keys = ON;')
 
@@ -482,7 +567,7 @@ export async function migrateDatabase(database: SQLiteDatabase): Promise<void> {
     'PRAGMA user_version',
   ) ?? { user_version: 0 }
 
-  if (currentVersion > 12) {
+  if (currentVersion > 15) {
     throw new Error(`Database version ${currentVersion} is newer than this application supports.`)
   }
 
@@ -567,6 +652,27 @@ export async function migrateDatabase(database: SQLiteDatabase): Promise<void> {
     await withDatabaseTransaction(database, async (transaction) => {
       await transaction.execAsync(PHASE_TWELVE_SCHEMA)
       await transaction.execAsync('PRAGMA user_version = 12;')
+    })
+  }
+
+  if (currentVersion < 13) {
+    await withDatabaseTransaction(database, async (transaction) => {
+      await transaction.execAsync(PHASE_THIRTEEN_SCHEMA)
+      await transaction.execAsync('PRAGMA user_version = 13;')
+    })
+  }
+
+  if (currentVersion < 14) {
+    await withDatabaseTransaction(database, async (transaction) => {
+      await transaction.execAsync(PHASE_FOURTEEN_SCHEMA)
+      await transaction.execAsync('PRAGMA user_version = 14;')
+    })
+  }
+
+  if (currentVersion < 15) {
+    await withDatabaseTransaction(database, async (transaction) => {
+      await transaction.execAsync(PHASE_FIFTEEN_SCHEMA)
+      await transaction.execAsync('PRAGMA user_version = 15;')
     })
   }
 }

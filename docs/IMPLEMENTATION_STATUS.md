@@ -29,7 +29,7 @@ The Expo/React Native app covers local business setup, catalog/inventory, POS, c
 
 - Business registration on first run and local business renaming.
 - Multiple local stores, per-user store assignment, store switching and store-scoped records.
-- Local username/password sign-in, cold-start and manual lock screen, failed-login throttling, password reset and employee deactivation.
+- Local sign-in where the owner's phone number is the username (employees keep their own usernames), cold-start and manual lock screen, failed-login throttling, password reset and employee deactivation.
 - Passwords are stored as salted PBKDF2-SHA256 verifiers (100,000 iterations for new accounts), never as plaintext. A migration preserves the work factor of credentials created by the earlier development build.
 - Employee registration, role editing, store assignment and per-store grants for business, stores, employees, products, inventory, sales, reports and settings.
 - Persistent light/dark theme and inventory-tracking/simplified-sales preferences.

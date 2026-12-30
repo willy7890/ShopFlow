@@ -272,18 +272,27 @@ def _apply_sync_record(
             Customer.is_active.is_(True),
         ).first()
         amount = _safe_decimal(item.get("amountMinor"))
+        # Offline entries are either payments (money received, reduces the
+        # balance) or manually registered debts (money owed, increases it).
+        # Older mobile payloads may omit entryType; they were always payments.
+        entry_type = item.get("entryType") or "payment"
+        if entry_type not in {"payment", "debt"}:
+            raise HTTPException(status_code=422, detail="Customer ledger sync details are invalid.")
         if not entity_id or not customer or amount <= 0:
             raise HTTPException(status_code=422, detail="Customer payment sync details are invalid.")
         if db.query(CustomerLedgerEntry).filter(CustomerLedgerEntry.id == entity_id).first():
             return "Customer ledger entry already exists."
+        is_debt = entry_type == "debt"
         db.add(CustomerLedgerEntry(
             id=entity_id,
             business_id=membership.business_id,
             customer_id=customer.id,
-            kind="payment",
-            amount=-amount,
-            description="Offline customer payment",
-            reference=entity_id,
+            kind="debt" if is_debt else "payment",
+            amount=amount if is_debt else -amount,
+            description=(
+                str(item.get("note") or "")[:220] or "Offline customer debt"
+            ) if is_debt else "Offline customer payment",
+            reference=str(item.get("reference") or "")[:120] or entity_id,
             note=str(item.get("note") or "")[:500] or None,
             created_by=current_user.id,
             created_at=created_at,

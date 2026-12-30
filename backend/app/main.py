@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api.router import api_router
 from app.core.config import settings
 from app.core.database import engine, run_migrations
+from app.routes import azampay
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,8 @@ api_app = FastAPI(
 )
 
 api_app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+api_app.include_router(azampay.router)
+api_app.include_router(azampay.router, prefix=settings.API_V1_PREFIX)
 
 
 @api_app.get("/health", tags=["health"])

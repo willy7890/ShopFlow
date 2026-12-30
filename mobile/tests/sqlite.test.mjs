@@ -43,6 +43,7 @@ import {
   updateCustomer,
   updateSupplier,
 } from '../src/repositories/accounts.ts'
+import { createPurchase, listPurchases } from '../src/repositories/purchases.ts'
 import {
   cashbookEntriesToCsv,
   createManualCashbookEntry,
@@ -108,12 +109,12 @@ test('SQLite migrations, offline sale persistence and stock rollback are consist
   try {
     await migrateDatabase(database)
     await migrateDatabase(database)
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 12)
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 15)
     await validateShopFlowBackup(database)
 
     const workspace = await createWorkspace(database, {
       ownerName: 'Asha Mushi',
-      ownerUsername: 'asha',
+      ownerPhone: '0712 345 678',
       ownerPassword: 'a-secure-local-password',
       businessName: 'Asha Shop',
       storeName: 'Main Store',
@@ -376,23 +377,46 @@ test('SQLite migrations, offline sale persistence and stock rollback are consist
     const employeeStoreIds = [workspace.storeId]
     await createEmployee(database, workspace, {
       displayName: 'Neema Cashier',
-      username: 'neema',
+      phone: '0713 987 654',
       password: 'a-cashier-local-password',
       role: 'cashier',
       storeIds: employeeStoreIds,
       permissions: ['sell'],
     }, randomUUID)
+    // The phone number is the unique sign-in identifier for every account.
+    await assert.rejects(
+      createEmployee(database, workspace, {
+        displayName: 'Other Cashier',
+        phone: '+255 713 987 654',
+        password: 'another-cashier-password',
+        role: 'cashier',
+        storeIds: employeeStoreIds,
+        permissions: ['sell'],
+      }, randomUUID),
+      /already used by another account/,
+    )
+    await assert.rejects(
+      createEmployee(database, workspace, {
+        displayName: 'No Phone Cashier',
+        phone: '12345',
+        password: 'another-cashier-password',
+        role: 'cashier',
+        storeIds: employeeStoreIds,
+        permissions: ['sell'],
+      }, randomUUID),
+      /valid phone number/,
+    )
     await updateEmployeeProfile(
       database,
       workspace,
-      (await database.getFirstAsync("SELECT id FROM users WHERE username = 'neema'")).id,
+      (await database.getFirstAsync("SELECT id FROM users WHERE username = '0713987654'")).id,
       'Neema Cashier',
       'cashier',
       'updated-cashier-password',
       randomUUID,
     )
-    await assert.rejects(authenticateUser(database, 'neema', 'a-cashier-local-password'), /incorrect/)
-    await authenticateUser(database, 'neema', 'updated-cashier-password')
+    await assert.rejects(authenticateUser(database, '0713 987 654', 'a-cashier-local-password'), /incorrect/)
+    await authenticateUser(database, '0713987654', 'updated-cashier-password')
     const employeeWorkspace = await getActiveWorkspace(database)
     assert.equal(employeeWorkspace.userName, 'Neema Cashier')
     await assert.rejects(
@@ -415,7 +439,8 @@ test('SQLite migrations, offline sale persistence and stock rollback are consist
       switchStore(database, employeeWorkspace, secondStore.id),
       /not assigned/,
     )
-    await authenticateUser(database, 'asha', 'a-secure-local-password')
+    await authenticateUser(database, '0712 345 678', 'a-secure-local-password')
+    await authenticateUser(database, '+255 712 345 678', 'a-secure-local-password')
     const ownerWorkspace = await getActiveWorkspace(database)
     assert.equal(ownerWorkspace.userId, workspace.ownerId)
     await updateEmployeeAccess(database, ownerWorkspace, employeeWorkspace.userId, employeeStoreIds, ['sell'], false)
@@ -480,7 +505,7 @@ test('customer debts and supplier payables are isolated, balanced and atomic', a
     await migrateDatabase(database)
     const workspace = await createWorkspace(database, {
       ownerName: 'Accounts User',
-      ownerUsername: 'accounts',
+      ownerPhone: '0754 111 222',
       ownerPassword: 'a-local-password',
       businessName: 'Accounts Shop',
       storeName: 'Main Store',
@@ -651,7 +676,7 @@ test('local sales insights and notifications summarize low stock and sell-throug
     await migrateDatabase(database)
     const workspace = await createWorkspace(database, {
       ownerName: 'Insight User',
-      ownerUsername: 'insight',
+      ownerPhone: '0765 333 444',
       ownerPassword: 'a-local-password',
       businessName: 'Insight Shop',
       storeName: 'Downtown',
@@ -848,7 +873,7 @@ test('remote business access activates a store-scoped local workspace', async ()
     await migrateDatabase(database)
     const localWorkspace = await createWorkspace(database, {
       ownerName: 'Local Owner',
-      ownerUsername: 'local-owner',
+      ownerPhone: '0786 555 666',
       ownerPassword: 'a-secure-local-password',
       businessName: 'Local Shop',
       storeName: 'Local Store',
@@ -909,6 +934,87 @@ test('remote business access activates a store-scoped local workspace', async ()
     assert.equal((await database.getFirstAsync(
       "SELECT setting_value FROM app_settings WHERE setting_key = 'active_context'",
     )).setting_value, 'local')
+  } finally {
+    database.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('local purchase receiving atomically records stock and supplier payable', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shopflow-purchase-test-'))
+  const database = openTestDatabase(join(directory, 'shopflow.db'))
+  try {
+    await migrateDatabase(database)
+    const workspace = await createWorkspace(database, {
+      ownerName: 'Purchase Owner',
+      ownerPhone: '0712 000 111',
+      ownerPassword: 'a-secure-local-password',
+      businessName: 'Purchase Shop',
+      storeName: 'Main Store',
+    }, randomUUID)
+    await createSupplier(database, workspace, { name: 'Local Supplier' }, randomUUID)
+    const [supplier] = await listSuppliers(database, workspace)
+    assert.ok(supplier)
+    await createProduct(database, workspace, {
+      name: 'Rice',
+      sku: 'RICE-1',
+      unitCode: 'bag',
+      costPriceMinor: 1000,
+      sellPriceMinor: 1500,
+      initialQuantity: 2,
+      lowStockThreshold: 0,
+    }, randomUUID)
+    const [product] = await listProducts(database, workspace)
+    assert.ok(product)
+    const outboxCount = (await database.getFirstAsync('SELECT COUNT(*) AS count FROM outbox')).count
+
+    await database.execAsync(`
+      CREATE TRIGGER reject_purchase_payable BEFORE INSERT ON supplier_ledger
+      WHEN NEW.purchase_id IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'purchase payable rejected'); END;
+    `)
+    await assert.rejects(createPurchase(database, workspace, {
+      supplierId: supplier.id,
+      supplierReference: 'INV-100',
+      items: [{ variantId: product.variantId, quantity: 3, unitCostMinor: 1250 }],
+    }, randomUUID), /purchase payable rejected/)
+    assert.equal((await listProducts(database, workspace))[0].quantity, 2)
+    assert.equal((await database.getFirstAsync('SELECT COUNT(*) AS count FROM purchases')).count, 0)
+    assert.equal((await database.getFirstAsync(
+      "SELECT COUNT(*) AS count FROM stock_movements WHERE movement_type = 'purchase'",
+    )).count, 0)
+    await database.execAsync('DROP TRIGGER reject_purchase_payable')
+
+    const purchase = await createPurchase(database, workspace, {
+      supplierId: supplier.id,
+      supplierReference: 'INV-100',
+      items: [{ variantId: product.variantId, quantity: 3, unitCostMinor: 1250 }],
+    }, randomUUID)
+    assert.equal(purchase.totalMinor, 3750)
+    assert.equal((await listProducts(database, workspace))[0].quantity, 5)
+    assert.equal((await database.getFirstAsync(
+      'SELECT amount_minor AS amountMinor, purchase_id AS purchaseId FROM supplier_ledger WHERE entry_type = ?',
+      'bill',
+    )).amountMinor, 3750)
+    const movement = await database.getFirstAsync(
+      "SELECT quantity_delta AS quantityDelta, reference_id AS referenceId FROM stock_movements WHERE movement_type = 'purchase'",
+    )
+    assert.equal(movement.quantityDelta, 3)
+    assert.equal(movement.referenceId, purchase.purchaseId)
+    const [history] = await listPurchases(database, workspace)
+    assert.equal(history.purchaseId, purchase.purchaseId)
+    assert.equal(history.supplierName, supplier.name)
+    assert.equal(history.itemCount, 1)
+    assert.equal(history.totalMinor, 3750)
+    assert.equal((await database.getFirstAsync('SELECT COUNT(*) AS count FROM outbox')).count, outboxCount)
+
+    await assert.rejects(createPurchase(database, workspace, {
+      supplierId: supplier.id,
+      supplierReference: 'INV-100',
+      items: [{ variantId: product.variantId, quantity: 3, unitCostMinor: 1250 }],
+    }, randomUUID), /already been recorded/)
+    assert.equal((await listProducts(database, workspace))[0].quantity, 5)
+    assert.equal((await database.getFirstAsync('SELECT COUNT(*) AS count FROM purchases')).count, 1)
   } finally {
     database.close()
     rmSync(directory, { recursive: true, force: true })

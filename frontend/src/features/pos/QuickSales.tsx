@@ -7,6 +7,7 @@ import { Field, Kpis, PageHeader, SelectField, useNotify } from '@/components/ui
 import { isOffline, useOffline, useSync } from '@/offline/sync'
 import { tzs, uid, today } from '@/lib/utils'
 import { Receipt } from './Receipt'
+import { X } from 'lucide-react'
 
 /** Sales Book mode: record totals without a product catalog. Never touches stock. */
 export default function QuickSales() {
@@ -34,7 +35,7 @@ export default function QuickSales() {
       <Field label={t('q_desc')} placeholder={t('q_deflt')} value={desc} onChange={(e) => setDesc(e.target.value)} />
       <Field label={t('q_amt')} type="number" min={0} disabled={lines.length > 0} value={amt} onChange={(e) => setAmt(e.target.value)} />
       <section className="border-t border-bd pt-3 mb-4"><h3 className="font-semibold mb-2">{t('q_lines')}</h3>
-        {lines.map((l, i) => <div key={i} className="grid grid-cols-[1fr_130px_auto] gap-2 mb-2"><input className="inp" placeholder={t('q_desc')} value={l.d} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, d: e.target.value } : x)))} /><input className="inp" type="number" min={0} placeholder={t('x_price')} value={l.a} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, a: e.target.value } : x)))} /><button className="lnk" onClick={() => setLines(lines.filter((_, j) => j !== i))}>✕</button></div>)}
+        {lines.map((l, i) => <div key={i} className="grid grid-cols-[1fr_130px_auto] gap-2 mb-2"><input className="inp" placeholder={t('q_desc')} value={l.d} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, d: e.target.value } : x)))} /><input className="inp" type="number" min={0} placeholder={t('x_price')} value={l.a} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, a: e.target.value } : x)))} /><button className="lnk" aria-label={t('rm_line')} onClick={() => setLines(lines.filter((_, j) => j !== i))}><X size={16} /></button></div>)}
         <button className="lnk" onClick={() => setLines([...lines, { d: '', a: '' }])}>{t('q_addl')}</button></section>
       <div className="grid sm:grid-cols-2 gap-x-3">
         <SelectField label={t('x_pay')} value={method} onChange={(e) => setMethod(e.target.value as Method)}>{(['cash', 'mm', 'bank'] as Method[]).map((x) => <option key={x} value={x}>{t('x_' + x)}</option>)}</SelectField>

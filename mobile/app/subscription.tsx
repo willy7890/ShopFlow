@@ -19,6 +19,7 @@ import {
   type SubscriptionPaymentRecord,
   type SubscriptionPlan,
 } from '@/src/services/api'
+import { Check } from 'lucide-react-native'
 import { useI18n } from '@/src/i18n/I18nProvider'
 import { useTheme, type ThemeColors } from '@/src/theme/colors'
 
@@ -166,7 +167,7 @@ export default function SubscriptionScreen() {
             <View style={styles.row}><Text style={styles.planTitle}>{plan.name}</Text><Text style={styles.price}>{money(plan.price, plan.currency)}</Text></View>
             <Text style={styles.muted}>{t('subscription.everyDays', { days: plan.duration_days })}{plan.trial_days ? ` · ${t('subscription.trialDays', { days: plan.trial_days })}` : ''}</Text>
             {plan.description ? <Text style={styles.body}>{plan.description}</Text> : null}
-            {features.map(([feature]) => <Text key={feature} style={styles.body}>✓ {feature.replace(/_/g, ' ')}</Text>)}
+            {features.map(([feature]) => <View key={feature} style={styles.featureRow}><Check size={15} color={colors.accent} strokeWidth={2} /><Text style={styles.body}>{feature.replace(/_/g, ' ')}</Text></View>)}
             {limits.map(([key, value]) => <Text key={key} style={styles.muted}>{key.replace('max_', '')}: {value}</Text>)}
             <Button label={samePending ? t('subscription.requestPending') : t('subscription.selectPlan')} onPress={() => void choosePlan(plan)} disabled={saving || samePending || (usable && plan.id === current?.plan_id)} />
           </Card>
@@ -202,7 +203,7 @@ function createStyles(colors: ThemeColors) {
     error: { color: colors.danger, marginBottom: 12 }, notice: { color: colors.accentPressed, fontWeight: '600', marginBottom: 12 },
     sectionTitle: { color: colors.text, fontSize: 18, fontWeight: '700', marginBottom: 10 },
     planTitle: { color: colors.text, fontSize: 16, fontWeight: '700' }, price: { color: colors.text, fontSize: 17, fontWeight: '800' },
-    body: { color: colors.text, marginTop: 5 }, muted: { color: colors.muted, marginTop: 5 }, row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    body: { color: colors.text, marginTop: 5 }, featureRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 5 }, muted: { color: colors.muted, marginTop: 5 }, row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     method: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, marginVertical: 5 }, methodSelected: { borderColor: colors.accent, borderWidth: 2 },
   })
 }

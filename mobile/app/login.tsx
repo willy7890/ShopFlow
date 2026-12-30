@@ -1,535 +1,541 @@
-import { useEffect, useState } from 'react'
-import * as Crypto from 'expo-crypto'
+
+import { useState } from 'react'
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router'
 import { useSQLiteContext } from 'expo-sqlite'
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native'
 import {
-  Button,
-  Card,
-  Field,
-  LanguageSelector,
-  LoadingState,
-  PageTitle,
-  PasswordField,
-  Screen,
-} from '@/src/components/NativeUi'
-import { firstAuthIssue, validateEmailAddress, validateOnlineLogin, validateOnlineRegistration } from '@/src/domain/authValidation'
-import {
-  authenticateUser,
-  getLoginState,
-  initializeLegacyOwnerCredentials,
-} from '@/src/repositories/workspace'
-import {
-  clearOnlineSession,
-  fetchCurrentUser,
-  getApiBaseUrl,
-  loginOnline,
-  fetchBusinessAccess,
-  fetchSubscriptionHistory,
-  requestPasswordReset,
-  registerOnline,
-  resendVerificationEmail,
-} from '@/src/services/api'
-import { useTheme, type ThemeColors } from '@/src/theme/colors'
-import { useI18n } from '@/src/i18n/I18nProvider'
-import type { TranslationKey } from '@/src/i18n/translations'
-import { postLoginRoute } from '@/src/domain/platformAdmin'
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native'
 
-type OnlineAction = 'login' | 'register'
-type AuthField = 'email' | 'password' | 'fullName' | 'phone' | 'businessName' | 'confirmPassword'
+import { ArrowLeft, Eye, EyeOff } from 'lucide-react-native'
+
+import { AppIcon } from '@/src/components/AppIcon'
+
+import { FlagLanguageToggle } from '@/src/components/FlagLanguageToggle'
+import { Card, Screen } from '@/src/components/NativeUi'
+import { ShopFlowLoader } from '@/src/components/ShopFlowLoader'
+import { SunMoonToggle } from '@/src/components/SunMoonToggle'
+import { authenticateUser } from '@/src/repositories/workspace'
+import { useI18n } from '@/src/i18n/I18nProvider'
+import { useTheme, type ThemeColors } from '@/src/theme/colors'
+
+const ORANGE = '#FF6A00'
+const ORANGE_SOFT = '#FFF1E6'
+
+const COPY = {
+  sw: {
+    back: 'Rudi',
+    badge: 'Akaunti ya Duka',
+    titlePrefix: 'Karibu Tena',
+    subtitle:
+      'Ingiza namba ya simu au jina la mtumiaji na nenosiri lako ili uendelee kusimamia duka.',
+    usernameLabel: 'Namba ya Simu / Jina la Mtumiaji',
+    usernamePlaceholder: 'Mfano: 0712 345 678',
+    passwordLabel: 'Nenosiri',
+    passwordPlaceholder: 'Ingiza nenosiri lako',
+    showPassword: 'Onyesha nenosiri',
+    hidePassword: 'Ficha nenosiri',
+    loginBtn: 'Ingia Kwenye ShopFlow',
+    loggingIn: 'Inaingia...',
+    setupBtn: 'Huna Duka Bado? Anzisha Duka Lako',
+    missingFields:
+      'Tafadhali jaza namba ya simu (au jina la mtumiaji) na nenosiri.',
+    invalidLogin:
+      'Namba ya simu au nenosiri si sahihi. Jaribu tena.',
+  },
+  en: {
+    back: 'Back',
+    badge: 'Shop Account',
+    titlePrefix: 'Welcome Back to',
+    subtitle:
+      'Enter your phone number or username and password to continue managing your shop.',
+    usernameLabel: 'Phone Number / Username',
+    usernamePlaceholder: 'Example: 0712 345 678',
+    passwordLabel: 'Password',
+    passwordPlaceholder: 'Enter your password',
+    showPassword: 'Show password',
+    hidePassword: 'Hide password',
+    loginBtn: 'Login to ShopFlow',
+    loggingIn: 'Signing in...',
+    setupBtn: 'New Here? Set Up Your Shop',
+    missingFields:
+      'Please enter your phone number (or username) and password.',
+    invalidLogin:
+      'Incorrect phone number or password. Please try again.',
+  },
+} as const
 
 export default function LoginScreen() {
-  const { colors } = useTheme()
-  const { language, t, error: localizeError } = useI18n()
+  const { colors, mode, toggleMode } = useTheme()
+
+  const {
+    language,
+    setLanguage,
+    error: localizeError,
+  } = useI18n()
+
   const database = useSQLiteContext()
   const router = useRouter()
-  const { notice } = useLocalSearchParams<{ notice?: string }>()
+
+  const { notice } = useLocalSearchParams<{
+    notice?: string
+  }>()
+
   const styles = createStyles(colors)
-  const [loading, setLoading] = useState(true)
-  const [hasBusiness, setHasBusiness] = useState(true)
-  const [legacyOwner, setLegacyOwner] = useState(false)
-  const [displayName, setDisplayName] = useState('')
+  const copy = language === 'sw' ? COPY.sw : COPY.en
+
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [mode, setMode] = useState<'device' | 'online'>('online')
-  const [onlineAction, setOnlineAction] = useState<OnlineAction>('login')
-  const [apiUrl, setApiUrl] = useState('')
-  const [fullName, setFullName] = useState('')
-  const [phone, setPhone] = useState('')
-  const [businessName, setBusinessName] = useState('')
-  const [email, setEmail] = useState('')
-  const [onlinePassword, setOnlinePassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [verificationMessage, setVerificationMessage] = useState<TranslationKey | null>(null)
-  const [verificationPending, setVerificationPending] = useState(false)
-  const [passwordResetMessage, setPasswordResetMessage] = useState(false)
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<AuthField, TranslationKey>>>({})
 
-  useEffect(() => {
-    let active = true
-    Promise.allSettled([getApiBaseUrl(database), getLoginState(database)])
-      .then(([apiResult, loginResult]) => {
-        if (!active) return
-        if (apiResult.status === 'fulfilled') {
-          setApiUrl(apiResult.value)
-        } else {
-          setError(localizeError(apiResult.reason, 'auth.apiAddressError'))
-        }
-        if (loginResult.status === 'fulfilled') {
-          setLegacyOwner(loginResult.value.hasCredentiallessOwner)
-          setHasBusiness(loginResult.value.hasBusiness)
-        } else {
-          setError(localizeError(loginResult.reason, 'auth.localAccountError'))
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => { active = false }
-  }, [database, localizeError])
-
-  const switchAction = (action: OnlineAction) => {
-    setOnlineAction(action)
-    setVerificationPending(false)
-    setError(null)
-    setVerificationMessage(null)
-    setFieldErrors({})
-  }
-
-  const updateField = (field: AuthField, setter: (value: string) => void) => (value: string) => {
-    setter(value)
-    setFieldErrors((current) => {
-      if (!current[field]) return current
-      const next = { ...current }
-      delete next[field]
-      return next
-    })
-  }
-
-  const signIn = async () => {
-    setSaving(true)
-    setError(null)
-    try {
-      if (legacyOwner) {
-        await initializeLegacyOwnerCredentials(database, displayName, username, password, () => Crypto.randomUUID())
-      } else {
-        await authenticateUser(database, username, password)
-      }
-      await clearOnlineSession()
-      router.replace('/(tabs)')
-    } catch (reason) {
-      setError(localizeError(reason, 'auth.localAccountError'))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const signInOnline = async () => {
-    const errors = firstAuthIssue(validateOnlineLogin(email, onlinePassword))
-    if (Object.keys(errors).length > 0) {
-      setFieldErrors(errors)
+  const clearError = () => {
+    if (error) {
       setError(null)
+    }
+  }
+
+  const handleLogin = async () => {
+    if (saving) return
+
+    const cleanUsername = username.trim()
+
+    if (!cleanUsername || !password) {
+      setError(copy.missingFields)
       return
     }
+
     setSaving(true)
     setError(null)
-    setFieldErrors({})
+
     try {
-      await loginOnline(database, apiUrl, email, onlinePassword)
-      const currentUser = await fetchCurrentUser(database)
-      const nextRoute = postLoginRoute(currentUser)
-      if (nextRoute === '/platform-admin') {
-        router.replace(nextRoute as Href)
+      await authenticateUser(
+        database,
+        cleanUsername,
+        password,
+      )
+
+      router.replace('/(tabs)' as Href)
+    } catch (reason) {
+      console.error('Login failed:', reason)
+      const msg = reason instanceof Error ? reason.message : String(reason)
+
+      if (msg.includes('Set up a business') || msg.includes('anzisha duka')) {
+        setError(
+          language === 'sw'
+            ? 'Hujasajili duka bado. Bonyeza "Huna Duka Bado? Anzisha Duka Lako" hapo chini.'
+            : 'No shop set up yet. Tap "New Here? Set Up Your Shop" below.',
+        )
       } else {
-        const access = await fetchBusinessAccess(database)
-        if (access.length === 1) {
-          const history = await fetchSubscriptionHistory(database, access[0].business_id)
-          const latest = history[0]
-          const expires = latest?.expires_at ? Date.parse(latest.expires_at) : Number.POSITIVE_INFINITY
-          if (!latest || latest.status === 'pending' || latest.status === 'suspended' || latest.status === 'cancelled' || latest.status === 'superseded' || expires <= Date.now()) {
-            router.replace({ pathname: '/subscription', params: { businessId: access[0].business_id } })
-          } else {
-            router.replace('/businesses')
-          }
-        } else {
-          router.replace('/businesses')
-        }
+        setError(
+          localizeError(
+            reason instanceof Error
+              ? reason
+              : new Error(String(reason)),
+            'auth.signInError',
+          ),
+        )
       }
-    } catch (reason) {
-      setError(localizeError(reason, 'auth.signInError'))
     } finally {
       setSaving(false)
     }
   }
 
-  const signUpOnline = async () => {
-    const errors = firstAuthIssue(validateOnlineRegistration({
-      fullName,
-      email,
-      phone,
-      businessName,
-      password: onlinePassword,
-      confirmPassword,
-    }))
-    if (Object.keys(errors).length > 0) {
-      setFieldErrors(errors)
-      setError(null)
-      return
-    }
-    setSaving(true)
-    setError(null)
-    setFieldErrors({})
-    try {
-      const result = await registerOnline(database, apiUrl, {
-        fullName,
-        email,
-        phone,
-        password: onlinePassword,
-        businessName,
-        preferredLanguage: language,
-      })
-      setOnlinePassword('')
-      setConfirmPassword('')
-      setOnlineAction('login')
-      setEmail(result.email)
-      setVerificationPending(true)
-      setFieldErrors({})
-      setVerificationMessage(result.email_sent
-        ? 'auth.verificationSent'
-        : result.delivery_configured
-          ? 'auth.verificationDeliveryFailed'
-          : 'auth.verificationNotConfigured')
-    } catch (reason) {
-      setError(localizeError(reason, 'auth.registerError'))
-    } finally {
-      setSaving(false)
-    }
-  }
+  const topHeader = (
+    <View style={styles.topBar}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={copy.back}
+        disabled={saving}
+        onPress={() => router.replace('/welcome')}
+        style={({ pressed }) => [
+          styles.topBrand,
+          pressed && styles.pressed,
+        ]}
+      >
+        <Image
+          source={require('../assets/images/icon.png')}
+          resizeMode="cover"
+          style={styles.topLogo}
+        />
+        <Text style={styles.topBrandName}>
+          ShopFlow
+        </Text>
+      </Pressable>
 
-  const resendVerification = async () => {
-    const emailError = validateEmailAddress(email)
-    if (emailError) {
-      setFieldErrors((current) => ({ ...current, email: emailError }))
-      setVerificationMessage(null)
-      return
-    }
-    setSaving(true)
-    setError(null)
-    try {
-      const result = await resendVerificationEmail(database, email)
-      setVerificationMessage(result.delivery_configured
-        ? result.delivery_sent === false
-          ? 'auth.verificationDeliveryFailed'
-          : 'auth.verificationResendRequested'
-        : 'auth.verificationNotConfigured')
-    } catch (reason) {
-      setError(localizeError(reason, 'auth.verificationResendError'))
-    } finally {
-      setSaving(false)
-    }
-  }
+      <View style={styles.topControls}>
+        <FlagLanguageToggle
+          language={language === 'sw' ? 'sw' : 'en'}
+          onChange={setLanguage}
+        />
 
-  if (loading) return <Screen compact><LoadingState label={t('auth.checkingLocal')} /></Screen>
+        <SunMoonToggle
+          isDark={mode === 'dark'}
+          onToggle={toggleMode}
+        />
+      </View>
+    </View>
+  )
 
   return (
-    <Screen keyboardAware compact>
-      <View style={styles.container}>
-        <LanguageSelector />
-        <View style={styles.brand}>
-          <Image
-            accessibilityLabel={t('welcome.logoDescription')}
-            source={require('../assets/images/icon.png')}
-            resizeMode="contain"
-            style={styles.logo}
-          />
-          <View style={styles.brandCopy}>
-            <Text style={styles.brandName}>{t('app.name')}</Text>
-            <Text style={styles.brandSubtitle}>{t('auth.brandSubtitle')}</Text>
+    <Screen header={topHeader}>
+      <ShopFlowLoader
+        overlay
+        visible={saving}
+        labelSw="Inaingia kwenye ShopFlow..."
+        labelEn="Signing in to ShopFlow..."
+      />
+
+      <View style={styles.header}>
+        <View style={styles.subTopRow}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={saving}
+            onPress={() => router.replace('/welcome')}
+            style={({ pressed }) => [
+              styles.backBtn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <ArrowLeft size={14} color={ORANGE} strokeWidth={2} />
+            <Text style={styles.backText}>
+              {copy.back}
+            </Text>
+          </Pressable>
+
+          <View style={styles.pill}>
+            <Text style={styles.pillText}>
+              {copy.badge}
+            </Text>
           </View>
         </View>
 
-        <View style={styles.modeTabs} accessibilityRole="tablist">
-          <AuthTab
-            label={t('auth.onlineMode')}
-            selected={mode === 'online'}
-            onPress={() => { setMode('online'); setError(null); setFieldErrors({}) }}
-            disabled={saving}
-            colors={colors}
-          />
-          <AuthTab
-            label={t('auth.deviceMode')}
-            selected={mode === 'device'}
-            onPress={() => { setMode('device'); setError(null); setFieldErrors({}) }}
-            disabled={saving}
-            colors={colors}
+        <Text style={styles.title}>
+          {copy.titlePrefix}{' '}
+          <Text style={styles.accent}>
+            ShopFlow
+          </Text>
+        </Text>
+
+        <Text style={styles.subtitle}>
+          {copy.subtitle}
+        </Text>
+      </View>
+
+      {notice ? (
+        <Text style={styles.notice}>
+          {notice}
+        </Text>
+      ) : null}
+
+      <Card>
+        <View style={styles.fieldWrap}>
+          <Text style={styles.label}>
+            {copy.usernameLabel}
+          </Text>
+
+          <TextInput
+            value={username}
+            onChangeText={(value) => {
+              setUsername(value)
+              clearError()
+            }}
+            placeholder={copy.usernamePlaceholder}
+            placeholderTextColor={colors.muted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="username"
+            editable={!saving}
+            returnKeyType="next"
+            style={styles.input}
           />
         </View>
 
-        <PageTitle
-          title={mode === 'device' && legacyOwner
-            ? t('auth.secureExisting')
-            : mode === 'online'
-              ? t(verificationPending ? 'auth.verificationPendingTitle' : onlineAction === 'login' ? 'auth.signInTitle' : 'auth.createAccountTitle')
-              : t('auth.login')}
-          subtitle={mode === 'device' && legacyOwner
-            ? t('auth.legacySubtitle')
-            : mode === 'online'
-              ? t(verificationPending ? 'auth.verificationPendingSubtitle' : onlineAction === 'login' ? 'auth.onlineSubtitle' : 'auth.registrationSubtitle')
-              : t('auth.localSubtitle')}
-        />
+        <View style={styles.fieldWrap}>
+          <Text style={styles.label}>
+            {copy.passwordLabel}
+          </Text>
 
-        {!hasBusiness && mode === 'device' ? (
-          <Button
-            label={t('setup.create')}
-            secondary
-            onPress={() => router.push('/setup')}
-            disabled={saving}
-          />
+          <View style={styles.passwordRow}>
+            <TextInput
+              value={password}
+              onChangeText={(value) => {
+                setPassword(value)
+                clearError()
+              }}
+              placeholder={copy.passwordPlaceholder}
+              placeholderTextColor={colors.muted}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="password"
+              editable={!saving}
+              returnKeyType="done"
+              onSubmitEditing={() => {
+                void handleLogin()
+              }}
+              style={styles.passwordInput}
+            />
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                showPassword
+                  ? copy.hidePassword
+                  : copy.showPassword
+              }
+              disabled={saving}
+              hitSlop={10}
+              onPress={() =>
+                setShowPassword((previous) => !previous)
+              }
+              style={styles.eyeBtn}
+            >
+              <AppIcon icon={showPassword ? EyeOff : Eye} size={20} color={colors.muted} />
+            </Pressable>
+          </View>
+        </View>
+
+        {error ? (
+          <Text
+            accessibilityRole="alert"
+            style={styles.error}
+          >
+            {error}
+          </Text>
         ) : null}
 
-        <Card style={styles.formCard}>
-          {mode === 'device' ? (
-            <>
-              {legacyOwner ? (
-                <Field
-                  label={t('auth.ownerName')}
-                  value={displayName}
-                  onChangeText={setDisplayName}
-                  autoCapitalize="words"
-                />
-              ) : null}
-              <Field
-                label={t('auth.username')}
-                value={username}
-                onChangeText={setUsername}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              <PasswordField label={t('auth.password')} value={password} onChangeText={setPassword} />
-              {error ? <Text style={styles.error}>{error}</Text> : null}
-              {verificationMessage ? <Text style={styles.success}>{t(verificationMessage)}</Text> : null}
-              {notice ? <Text style={styles.success}>{notice}</Text> : null}
-              <Button
-                label={saving ? t('auth.verifying') : legacyOwner ? t('auth.secureOwner') : t('auth.login')}
-                onPress={() => void signIn()}
-                disabled={saving}
-              />
-            </>
-          ) : verificationPending ? (
-            <>
-              <Text style={styles.success}>{t('auth.verificationCheckEmail', { email })}</Text>
-              {verificationMessage ? <Text style={styles.success}>{t(verificationMessage)}</Text> : null}
-              {error ? <Text style={styles.error}>{error}</Text> : null}
-              <Button label={saving ? t('auth.resendingVerification') : t('auth.resendVerification')} onPress={() => void resendVerification()} disabled={saving || !apiUrl} />
-              <Button label={t('auth.verificationContinue')} secondary onPress={() => { setVerificationPending(false); setVerificationMessage(null); setError(null) }} disabled={saving} />
-              <Pressable accessibilityRole="button" onPress={() => switchAction('register')} disabled={saving} style={styles.footerLink}>
-                <Text style={styles.linkText}>{t('auth.verificationChangeEmail')}</Text>
-              </Pressable>
-            </>
-          ) : (
-            <>
-              {onlineAction === 'register' ? (
-                <>
-                  <Field
-                    label={t('auth.fullName')}
-                    value={fullName}
-                    onChangeText={updateField('fullName', setFullName)}
-                    autoCapitalize="words"
-                    maxLength={160}
-                    error={fieldErrors.fullName ? t(fieldErrors.fullName) : undefined}
-                  />
-                  <Field
-                    label={t('auth.email')}
-                    value={email}
-                    onChangeText={updateField('email', setEmail)}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="email-address"
-                    maxLength={254}
-                    error={fieldErrors.email ? t(fieldErrors.email) : undefined}
-                  />
-                  <Field
-                    label={t('auth.phone')}
-                    value={phone}
-                    onChangeText={updateField('phone', setPhone)}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="phone-pad"
-                    maxLength={32}
-                    error={fieldErrors.phone ? t(fieldErrors.phone) : undefined}
-                  />
-                  <Field
-                    label={t('auth.businessName')}
-                    value={businessName}
-                    onChangeText={updateField('businessName', setBusinessName)}
-                    autoCapitalize="words"
-                    maxLength={180}
-                    error={fieldErrors.businessName ? t(fieldErrors.businessName) : undefined}
-                  />
-                </>
-              ) : (
-                <Field
-                  label={t('auth.email')}
-                  value={email}
-                  onChangeText={updateField('email', setEmail)}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="email-address"
-                  maxLength={254}
-                  error={fieldErrors.email ? t(fieldErrors.email) : undefined}
-                />
-              )}
-              <PasswordField
-                label={t('auth.password')}
-                value={onlinePassword}
-                onChangeText={updateField('password', setOnlinePassword)}
-                maxLength={128}
-                error={fieldErrors.password ? t(fieldErrors.password) : undefined}
-              />
-              {onlineAction === 'register' ? (
-                <PasswordField
-                  label={t('auth.confirmPassword')}
-                  value={confirmPassword}
-                  onChangeText={updateField('confirmPassword', setConfirmPassword)}
-                  maxLength={128}
-                  error={fieldErrors.confirmPassword ? t(fieldErrors.confirmPassword) : undefined}
-                />
-              ) : null}
-              {error ? <Text style={styles.error}>{error}</Text> : null}
-              {notice ? <Text style={styles.success}>{notice}</Text> : null}
-              <Button
-                label={saving
-                  ? t('auth.connecting')
-                  : t(onlineAction === 'login' ? 'auth.signInOnline' : 'auth.createOnline')}
-                onPress={() => void (onlineAction === 'login' ? signInOnline() : signUpOnline())}
-                disabled={saving || !apiUrl}
-              />
-              {onlineAction === 'login' && email.trim() ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void resendVerification()}
-                  disabled={saving || !apiUrl}
-                  style={styles.footerLink}
-                >
-                  <Text style={styles.linkText}>
-                    {saving ? t('auth.resendingVerification') : t('auth.resendVerification')}
-                  </Text>
-                </Pressable>
-              ) : null}
-              {onlineAction === 'login' && email.trim() ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => {
-                    const emailError = validateEmailAddress(email)
-                    if (emailError) { setFieldErrors((current) => ({ ...current, email: emailError })); return }
-                    setSaving(true)
-                    setError(null)
-                    setPasswordResetMessage(false)
-                    void requestPasswordReset(database, email).then(() => setPasswordResetMessage(true)).catch((reason) => setError(localizeError(reason, 'auth.passwordResetError'))).finally(() => setSaving(false))
-                  }}
-                  disabled={saving || !apiUrl}
-                  style={styles.footerLink}
-                ><Text style={styles.linkText}>{t('auth.forgotPassword')}</Text></Pressable>
-              ) : null}
-              {passwordResetMessage ? <Text accessibilityRole="alert" style={styles.success}>{t('auth.passwordResetRequested')}</Text> : null}
-              <Text style={styles.footerText}>
-                {onlineAction === 'login' ? t('auth.noAccount') : t('auth.haveAccountPrompt')}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => switchAction(onlineAction === 'login' ? 'register' : 'login')}
-                disabled={saving}
-                style={styles.footerLink}
-              >
-                <Text style={styles.linkText}>
-                  {t(onlineAction === 'login' ? 'auth.createAccountTab' : 'auth.signInTab')}
-                </Text>
-              </Pressable>
-            </>
-          )}
-        </Card>
-      </View>
-    </Screen>
-  )
-}
+        <Pressable
+          accessibilityRole="button"
+          disabled={saving}
+          onPress={() => {
+            void handleLogin()
+          }}
+          style={({ pressed }) => [
+            styles.primaryBtn,
+            (pressed || saving) && styles.pressed,
+          ]}
+        >
+          <Text style={styles.primaryBtnText}>
+            {saving
+              ? copy.loggingIn
+              : copy.loginBtn}
+          </Text>
+        </Pressable>
+      </Card>
 
-function AuthTab({
-  label,
-  selected,
-  onPress,
-  disabled,
-  colors,
-}: {
-  label: string
-  selected: boolean
-  onPress: () => void
-  disabled: boolean
-  colors: ThemeColors
-}) {
-  const styles = stylesForAuthTab(colors)
-  return (
-    <Pressable
-      accessibilityRole="tab"
-      accessibilityState={{ selected, disabled }}
-      onPress={onPress}
-      disabled={disabled}
-      style={[
-        styles.tab,
-        selected && styles.tabSelected,
-      ]}
-    >
-      <Text style={[
-        styles.tabText,
-        selected && styles.tabTextSelected,
-      ]}>
-        {label}
-      </Text>
-    </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        disabled={saving}
+        onPress={() => router.push('/setup')}
+        style={({ pressed }) => [
+          styles.outlineBtn,
+          pressed && styles.pressed,
+        ]}
+      >
+        <Text style={styles.outlineBtnText}>
+          {copy.setupBtn}
+        </Text>
+      </Pressable>
+    </Screen>
   )
 }
 
 function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
-    container: { alignItems: 'center', alignSelf: 'center', gap: 18, maxWidth: 480, width: '100%' },
-    brand: { alignItems: 'center', flexDirection: 'row', gap: 12, justifyContent: 'center', paddingVertical: 2 },
-    logo: { borderRadius: 13, height: 48, width: 48 },
-    brandCopy: { gap: 2 },
-    brandName: { color: colors.text, fontSize: 20, fontWeight: '800' },
-    brandSubtitle: { color: colors.muted, fontSize: 12 },
-    modeTabs: {
-      backgroundColor: colors.surfaceMuted,
-      borderColor: colors.border,
-      borderRadius: 14,
-      borderWidth: 1,
+    topBar: {
       flexDirection: 'row',
-      gap: 5,
-      maxWidth: 480,
-      padding: 4,
-      width: '100%',
-    },
-    formCard: { maxWidth: 480, width: '100%' },
-    error: { color: colors.danger, fontSize: 13, lineHeight: 18 },
-    success: { color: colors.accentPressed, fontSize: 13, lineHeight: 18 },
-    footerText: { color: colors.muted, fontSize: 13, textAlign: 'center' },
-    footerLink: { alignItems: 'center', minHeight: 40, justifyContent: 'center' },
-    linkText: { color: colors.accentPressed, fontSize: 14, fontWeight: '700' },
-  })
-}
-
-function stylesForAuthTab(colors: ThemeColors) {
-  return StyleSheet.create({
-    tab: {
       alignItems: 'center',
-      borderRadius: 10,
-      flex: 1,
-      justifyContent: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 6,
       minHeight: 44,
-      paddingHorizontal: 8,
     },
-    tabSelected: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 },
-    tabText: { color: colors.muted, fontSize: 13, fontWeight: '600', textAlign: 'center' },
-    tabTextSelected: { color: colors.text, fontWeight: '700' },
+
+    topBrand: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+
+    logoBtn: {
+      borderRadius: 11,
+      overflow: 'hidden',
+    },
+
+    topLogo: {
+      width: 38,
+      height: 38,
+      borderRadius: 11,
+    },
+
+    topBrandName: {
+      color: colors.text,
+      fontSize: 20,
+      fontWeight: '800',
+      letterSpacing: -0.4,
+    },
+
+    topControls: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+
+    header: {
+      gap: 8,
+      marginTop: 6,
+      marginBottom: 14,
+    },
+
+    subTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+
+    backBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingVertical: 5,
+      paddingHorizontal: 11,
+      borderRadius: 999,
+      backgroundColor: ORANGE_SOFT,
+    },
+
+    backText: {
+      color: ORANGE,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+
+    pill: {
+      alignSelf: 'flex-start',
+      backgroundColor: ORANGE_SOFT,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+    },
+
+    pillText: {
+      color: ORANGE,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+
+    title: {
+      color: colors.text,
+      fontSize: 26,
+      fontWeight: '800',
+    },
+
+    accent: {
+      color: ORANGE,
+    },
+
+    subtitle: {
+      color: colors.muted,
+      fontSize: 13,
+      lineHeight: 19,
+    },
+
+    notice: {
+      color: ORANGE,
+      backgroundColor: ORANGE_SOFT,
+      padding: 10,
+      borderRadius: 10,
+      fontSize: 12,
+      fontWeight: '600',
+      marginBottom: 10,
+    },
+
+    fieldWrap: {
+      gap: 6,
+    },
+
+    label: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+
+    input: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 12,
+      backgroundColor: colors.surface,
+      color: colors.text,
+      fontSize: 15,
+    },
+
+    passwordRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      backgroundColor: colors.surface,
+    },
+
+    passwordInput: {
+      flex: 1,
+      color: colors.text,
+      fontSize: 15,
+      paddingVertical: 12,
+    },
+
+    eyeBtn: {
+      paddingLeft: 8,
+      paddingVertical: 6,
+    },
+
+    error: {
+      color: colors.danger,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+
+    primaryBtn: {
+      backgroundColor: ORANGE,
+      borderRadius: 999,
+      paddingVertical: 15,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: 6,
+    },
+
+    primaryBtnText: {
+      color: '#FFFFFF',
+      fontSize: 15,
+      fontWeight: '700',
+    },
+
+    outlineBtn: {
+      borderRadius: 999,
+      paddingVertical: 14,
+      alignItems: 'center',
+      borderWidth: 1.5,
+      borderColor: ORANGE,
+      backgroundColor: colors.surface,
+      marginTop: 14,
+    },
+
+    outlineBtnText: {
+      color: ORANGE,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+
+    pressed: {
+      opacity: 0.8,
+    },
   })
 }

@@ -198,16 +198,18 @@ export async function saveApiBaseUrl(
 }
 
 export async function getApiBaseUrl(
-  database: SQLiteDatabase,
+  database?: SQLiteDatabase,
 ): Promise<string> {
   if (!__DEV__) {
     return defaultApiBaseUrl(false, process.env.EXPO_PUBLIC_API_URL)
   }
 
-  const setting = await database.getFirstAsync<{ setting_value: string }>(
-    'SELECT setting_value FROM app_settings WHERE setting_key = ?',
-    API_BASE_URL_KEY,
-  )
+  const setting = database
+    ? await database.getFirstAsync<{ setting_value: string }>(
+        'SELECT setting_value FROM app_settings WHERE setting_key = ?',
+        API_BASE_URL_KEY,
+      )
+    : null
 
   return defaultApiBaseUrl(
     true,

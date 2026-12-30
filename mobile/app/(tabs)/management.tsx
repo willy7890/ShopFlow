@@ -28,6 +28,7 @@ import {
   type Store,
   type Workspace,
 } from '@/src/repositories/workspace'
+import { Check } from 'lucide-react-native'
 import { useTheme, type ThemeColors } from '@/src/theme/colors'
 import { useI18n } from '@/src/i18n/I18nProvider'
 import { translateRole, type TranslationKey } from '@/src/i18n/translations'
@@ -55,7 +56,7 @@ export default function ManagementScreen() {
   const [storeName, setStoreName] = useState('')
   const [storeCode, setStoreCode] = useState('')
   const [employeeName, setEmployeeName] = useState('')
-  const [employeeUsername, setEmployeeUsername] = useState('')
+  const [employeePhone, setEmployeePhone] = useState('')
   const [employeePassword, setEmployeePassword] = useState('')
   const [employeeRole, setEmployeeRole] = useState<typeof ROLES[number]>('cashier')
   const [employeeStoreIds, setEmployeeStoreIds] = useState<string[]>([])
@@ -159,7 +160,7 @@ export default function ManagementScreen() {
     if (!workspace) return
     void runAction(() => createEmployee(database, workspace, {
       displayName: employeeName,
-      username: employeeUsername,
+      phone: employeePhone,
       password: employeePassword,
       role: employeeRole,
       storeIds: employeeStoreIds,
@@ -167,7 +168,7 @@ export default function ManagementScreen() {
     }, () => Crypto.randomUUID()), 'management.employeeCreated').then((saved) => {
       if (saved) {
         setEmployeeName('')
-        setEmployeeUsername('')
+        setEmployeePhone('')
         setEmployeePassword('')
       }
     })
@@ -340,7 +341,7 @@ export default function ManagementScreen() {
         || allowedPermissions.includes('manage_inventory')
         || allowedPermissions.includes('manage_customers')
         || allowedPermissions.includes('manage_suppliers') ? (
-        <Button label={t('accounts.open')} secondary onPress={() => router.push('/accounts')} />
+        <Button label={t('accounts.open')} secondary onPress={() => router.push({ pathname: '/(tabs)/accounts', params: { tab: 'customers' } })} />
       ) : null}
       {allowedPermissions.includes('sell') || allowedPermissions.includes('view_reports') ? (
         <Button label={t('sales.open')} secondary onPress={() => router.push('./sales')} />
@@ -376,7 +377,8 @@ export default function ManagementScreen() {
         {stores.map((store) => (
           <Button
             key={store.id}
-            label={`${store.id === workspace.storeId ? '✓ ' : ''}${store.name} (${store.code})`}
+            label={`${store.name} (${store.code})`}
+            trailing={store.id === workspace.storeId ? <Check size={18} color={colors.accent} strokeWidth={2} /> : undefined}
             secondary
             onPress={() => {
               void runAction(
@@ -413,7 +415,7 @@ export default function ManagementScreen() {
                 <Text style={styles.employeeName}>
                   {employee.displayName} · {employee.isActive ? t('common.active') : t('common.disabled')}
                 </Text>
-                <Text style={styles.muted}>@{employee.username} · {translateRole(language, employee.role)} · {employee.stores || t('common.noStores')}</Text>
+                <Text style={styles.muted}>{employee.phone} · {translateRole(language, employee.role)} · {employee.stores || t('common.noStores')}</Text>
               </Pressable>
               {expandedEmployeeId === employee.id ? (
                 <>
@@ -491,7 +493,15 @@ export default function ManagementScreen() {
           ))}
         <Text style={styles.label}>{t('management.newEmployee')}</Text>
         <Field label={t('management.fullName')} value={employeeName} onChangeText={setEmployeeName} autoCapitalize="words" />
-        <Field label={t('auth.username')} value={employeeUsername} onChangeText={setEmployeeUsername} autoCapitalize="none" autoCorrect={false} />
+        <Field
+          label={t('management.employeePhone')}
+          value={employeePhone}
+          onChangeText={setEmployeePhone}
+          keyboardType="phone-pad"
+          autoComplete="tel"
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
         <Field label={t('management.passwordHint')} value={employeePassword} onChangeText={setEmployeePassword} secureTextEntry autoCapitalize="none" />
         <View style={styles.chipRow}>
           {ROLES.map((role) => (

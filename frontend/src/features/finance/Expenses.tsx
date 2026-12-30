@@ -8,6 +8,7 @@ import type { Expense, Method } from '@/api/types'
 import { useAuth } from '@/store/auth'
 import { useT } from '@/i18n'
 import { Field, Kpis, PageHeader, QueryState, SelectField, Table, useNotify } from '@/components/ui'
+import { Paperclip, Plus } from 'lucide-react'
 import { today, tzs } from '@/lib/utils'
 
 export const EXPENSE_CATS = ['rent', 'electricity', 'water', 'transport', 'salaries', 'internet', 'maintenance', 'equipment', 'other']
@@ -19,7 +20,7 @@ export default function Expenses() {
   const rows = (q.data ?? []).filter((x) => (!cat || x.category === cat) && (!from || x.date >= from) && (!to || x.date <= to)).sort((a, b) => (a.date < b.date ? 1 : -1))
   return (
     <>
-      <PageHeader title={t('nav').expenses}><button className="btn" onClick={() => setForm('new')}>+ {t('e_add')}</button></PageHeader>
+      <PageHeader title={t('nav').expenses}><button className="btn" onClick={() => setForm('new')}><Plus size={16} />{t('e_add')}</button></PageHeader>
       <div className="flex flex-wrap gap-2 mb-4 items-center">
         <select className="inp !w-auto" value={cat} onChange={(e) => setCat(e.target.value)} aria-label={t('e_cat')}><option value="">{t('e_all')}</option>{EXPENSE_CATS.map((c) => <option key={c} value={c}>{t('ec_' + c)}</option>)}</select>
         <label className="flex items-center gap-1.5 text-sm">{t('n_from')}<input type="date" className="inp !w-auto !min-h-[38px]" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
@@ -28,7 +29,7 @@ export default function Expenses() {
       <Kpis items={[[t('e_tot'), tzs(rows.reduce((a, x) => a + x.amount, 0))]]} />
       <QueryState loading={q.isLoading} error={q.error} />
       {q.data && <Table empty={rows.length ? undefined : t('e_none')} head={[t('e_date'), t('e_cat'), t('e_desc'), t('store'), t('x_pay'), t('e_amt'), '']}>
-        {rows.map((x) => <tr key={x.id}><td className="td">{x.date}</td><td className="td">{t('ec_' + x.category)}</td><td className="td">{x.description}{x.receipt && ' 📎'}{x.edited && <small className="text-mu"> ({t('e_ed')})</small>}</td><td className="td">{me?.stores.find((s) => s.id === x.store)?.name}</td><td className="td">{t('x_' + x.method)}</td><td className="td">{tzs(x.amount)}</td><td className="td"><button className="lnk" onClick={() => setForm(x)}>{t('p_edt')}</button></td></tr>)}</Table>}
+        {rows.map((x) => <tr key={x.id}><td className="td">{x.date}</td><td className="td">{t('ec_' + x.category)}</td><td className="td">{x.description}{x.receipt && <Paperclip size={14} className="inline ml-1 align-[-2px]" aria-label={t('e_rc')} />}{x.edited && <small className="text-mu"> ({t('e_ed')})</small>}</td><td className="td">{me?.stores.find((s) => s.id === x.store)?.name}</td><td className="td">{t('x_' + x.method)}</td><td className="td">{tzs(x.amount)}</td><td className="td"><button className="lnk" onClick={() => setForm(x)}>{t('p_edt')}</button></td></tr>)}</Table>}
     </>
   )
 }
@@ -46,7 +47,7 @@ function ExpenseForm({ initial, onDone }: { initial: Expense | null; onDone: () 
       <div className="grid grid-cols-2 gap-3"><Field label={t('e_amt')} type="number" error={e.amount?.message} {...f.register('amount')} /><Field label={t('e_date')} type="date" error={e.date?.message} {...f.register('date')} /></div>
       <div className="grid grid-cols-2 gap-3"><SelectField label={t('store')} {...f.register('store')}>{me?.stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</SelectField><SelectField label={t('x_pay')} {...f.register('method')}>{(['cash', 'mm', 'bank'] as Method[]).map((x) => <option key={x} value={x}>{t('x_' + x)}</option>)}</SelectField></div>
       <Field label={t('e_desc')} {...f.register('description')} />
-      <label className="block mb-4"><span className="block text-sm font-semibold mb-1">{t('e_rc')}</span><input type="file" accept="image/*,application/pdf" onChange={(ev) => f.setValue('receipt', ev.target.files?.[0]?.name ?? '')} />{rc && <small className="text-mu block">📎 {rc}</small>}<small className="text-mu">{t('e_rc')}: demo stores the file name only.</small></label>
+      <label className="block mb-4"><span className="block text-sm font-semibold mb-1">{t('e_rc')}</span><input type="file" accept="image/*,application/pdf" onChange={(ev) => f.setValue('receipt', ev.target.files?.[0]?.name ?? '')} />{rc && <small className="text-mu flex items-center gap-1"><Paperclip size={14} />{rc}</small>}<small className="text-mu">{t('e_rc')}: demo stores the file name only.</small></label>
       {m.error && <p className="text-er text-sm mb-2" role="alert">{(m.error as Error).message}</p>}
       <div className="flex gap-3"><button type="button" className="btn btn-ghost" onClick={onDone}>{t('p_cancel')}</button><button className="btn flex-1" disabled={m.isPending}>{m.isPending ? t('wait') : t('p_save')}</button></div>
     </form>

@@ -14,6 +14,7 @@ import { getActiveWorkspace, type Workspace } from '@/src/repositories/workspace
 import { useTheme, type ThemeColors } from '@/src/theme/colors'
 import { useI18n } from '@/src/i18n/I18nProvider'
 import { formatNumber } from '@/src/i18n/format'
+import { Minus, Plus } from 'lucide-react-native'
 
 export default function PosScreen() {
   const scanSuccessPlayer = useAudioPlayer(require('../../assets/sounds/scan-success.wav'))
@@ -273,11 +274,11 @@ export default function PosScreen() {
               ) : (
                 <View style={styles.stepper}>
                   <Pressable accessibilityRole="button" accessibilityLabel={t('pos.removeOne', { name: product.name })} onPress={() => changeQuantity(product, -1)} style={styles.stepButton}>
-                    <Text style={styles.stepText}>−</Text>
+                    <Minus size={18} color={colors.text} strokeWidth={2} />
                   </Pressable>
                   <Text style={styles.count}>{formatNumber(count, language)}</Text>
                   <Pressable accessibilityRole="button" accessibilityLabel={t('pos.addOne', { name: product.name })} onPress={() => changeQuantity(product, 1)} style={styles.stepButton}>
-                    <Text style={styles.stepText}>+</Text>
+                    <Plus size={18} color={colors.text} strokeWidth={2} />
                   </Pressable>
                 </View>
               )}
@@ -321,7 +322,7 @@ export default function PosScreen() {
             </Pressable>
           ))}
           {customers.length === 0 ? (
-            <Button label={t('accounts.addCustomer')} secondary onPress={() => router.push('/accounts')} />
+            <Button label={t('accounts.addCustomer')} secondary onPress={() => router.push({ pathname: '/(tabs)/accounts', params: { tab: 'customers' } })} />
           ) : null}
         </View>
         </>
@@ -360,7 +361,6 @@ function createStyles(colors: ThemeColors) {
     addText: { color: colors.accent, fontSize: 14, fontWeight: '700' },
     stepper: { alignItems: 'center', flexDirection: 'row', gap: 11 },
     stepButton: { alignItems: 'center', backgroundColor: colors.surfaceMuted, borderRadius: 10, height: 40, justifyContent: 'center', width: 40 },
-    stepText: { color: colors.text, fontSize: 21, fontWeight: '600' },
     count: { color: colors.text, fontSize: 16, fontWeight: '700', minWidth: 18, textAlign: 'center' },
     cartRow: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
     cartName: { color: colors.text, flex: 1, fontSize: 14 },

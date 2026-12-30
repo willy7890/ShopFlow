@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite'
 import { withDatabaseTransaction } from '../database/transactions.ts'
-import { workspaceInput, type WorkspaceInput } from '../domain/validation.ts'
+import { normalizePhoneNumber, normalizeSignInId, workspaceInput, type WorkspaceInput } from '../domain/validation.ts'
 import { createPasswordHash, verifyPasswordHash } from '../domain/credentials.ts'
 import type { ApiUser, BusinessAccess } from '../services/api.ts'
 
@@ -247,6 +247,8 @@ export async function createWorkspace(
 ): Promise<Workspace> {
   const parsed = workspaceInput.safeParse(input)
   if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'Business setup details are invalid.')
+  // The phone number is stored as the local sign-in username.
+  const ownerPhone = normalizePhoneNumber(parsed.data.ownerPhone)
   const businessId = createId()
   const storeId = createId()
   const ownerId = createId()
@@ -276,35 +278,32 @@ export async function createWorkspace(
       ownerId,
       businessId,
       parsed.data.ownerName,
-      parsed.data.ownerUsername.trim().toLowerCase(),
+      ownerPhone,
       credentials.salt,
       credentials.hash,
       credentials.iterations,
       now,
     )
-    for (const permission of ALL_PERMISSIONS) {
-      await transaction.runAsync(
-        `INSERT INTO user_store_permissions (business_id, user_id, store_id, permission)
-         VALUES (?, ?, ?, ?)`,
-        businessId,
-        ownerId,
-        storeId,
-        permission,
-      )
-    }
-    for (const [key, value] of [
+    // One multi-row insert per table instead of one round trip per row.
+    // Identical rows; still inside the same exclusive transaction.
+    const permissionRows = ALL_PERMISSIONS.map(() => '(?, ?, ?, ?)').join(', ')
+    await transaction.runAsync(
+      `INSERT INTO user_store_permissions (business_id, user_id, store_id, permission)
+       VALUES ${permissionRows}`,
+      ...ALL_PERMISSIONS.flatMap((permission) => [businessId, ownerId, storeId, permission]),
+    )
+    const settings = [
       ['active_business_id', businessId],
       ['active_store_id', storeId],
       ['active_user_id', ownerId],
       ['active_context', 'local'],
-    ]) {
-      await transaction.runAsync(
-        `INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
-         ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value`,
-        key,
-        value,
-      )
-    }
+    ] as const
+    const settingRows = settings.map(() => '(?, ?)').join(', ')
+    await transaction.runAsync(
+      `INSERT INTO app_settings (setting_key, setting_value) VALUES ${settingRows}
+       ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value`,
+      ...settings.flatMap(([key, value]) => [key, value]),
+    )
   })
 
   return {
@@ -446,7 +445,8 @@ export async function authenticateUser(
     `SELECT setting_value FROM app_settings WHERE setting_key = 'active_business_id'`,
   )
   if (!businessId) throw new Error('Set up a business before signing in.')
-  const normalized = username.trim().toLowerCase()
+  // Owners sign in with their phone number; employees keep their username.
+  const normalized = normalizeSignInId(username)
   const user = await database.getFirstAsync<{
     id: string
     passwordSalt: string | null

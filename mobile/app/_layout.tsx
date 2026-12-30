@@ -1,5 +1,5 @@
-import { Stack } from 'expo-router'
-import { SQLiteProvider } from 'expo-sqlite'
+import { Stack, useSegments } from 'expo-router'
+import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite'
 import { StatusBar } from 'expo-status-bar'
 import { useEffect, useState } from 'react'
 import { Platform, Text, View } from 'react-native'
@@ -7,7 +7,9 @@ import { migrateDatabase } from '@/src/database/migrations'
 import { ThemeProvider } from '@/src/theme/ThemeProvider'
 import { I18nProvider } from '@/src/i18n/I18nProvider'
 import { useTheme } from '@/src/theme/colors'
-import { ThemeToggle } from '@/src/components/ThemeToggle'
+import { LicenseGuard } from '@/src/components/LicenseGuard'
+import { LoaderProvider } from '@/src/components/ShopFlowLoader'
+import { resumeRouteFromSegments } from '@/src/domain/resumeRoute'
 
 export default function RootLayout() {
   const [databaseGate, setDatabaseGate] = useState<'checking' | 'ready' | 'busy' | 'unsupported' | 'error'>(
@@ -83,7 +85,9 @@ export default function RootLayout() {
     <SQLiteProvider databaseName="shopflow.db" onInit={migrateDatabase}>
       <I18nProvider>
         <ThemeProvider>
-          <RootStack />
+          <LoaderProvider>
+            <RootStack />
+          </LoaderProvider>
         </ThemeProvider>
       </I18nProvider>
     </SQLiteProvider>
@@ -92,9 +96,25 @@ export default function RootLayout() {
 
 function RootStack() {
   const { mode, colors } = useTheme()
+  const database = useSQLiteContext()
+  const segments = useSegments()
+  const resumeRoute = resumeRouteFromSegments(segments)
+
+  useEffect(() => {
+    if (!resumeRoute) return
+    void database.runAsync(
+      `INSERT INTO app_settings (setting_key, setting_value) VALUES ('last_tab_route', ?)
+       ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value`,
+      resumeRoute,
+    ).catch((reason: unknown) => {
+      console.error('Could not persist the last open tab:', reason)
+    })
+  }, [database, resumeRoute])
+
   return (
     <>
       <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
+      <LicenseGuard />
       <Stack
         screenOptions={{
           headerShown: false,
@@ -108,9 +128,9 @@ function RootStack() {
         <Stack.Screen name="businesses" />
         <Stack.Screen name="platform-admin" />
         <Stack.Screen name="subscription" />
+        <Stack.Screen name="activation" />
         <Stack.Screen name="(tabs)" />
       </Stack>
-      <ThemeToggle />
     </>
   )
 }

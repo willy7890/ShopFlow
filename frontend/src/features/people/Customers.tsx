@@ -8,6 +8,7 @@ import { Chip, Field, Kpis, PageHeader, QueryState, SelectField, Table, useNotif
 import { StatusChip } from '@/features/sales/Sales'
 import { tzs } from '@/lib/utils'
 import { useSearchParams } from 'react-router-dom'
+import { ArrowLeft, Plus } from 'lucide-react'
 
 export default function Customers() {
   const { t } = useT(); const qc = useQueryClient(); const notify = useNotify(); const [sp, setSp] = useSearchParams()
@@ -20,7 +21,7 @@ export default function Customers() {
   const list = (q.data ?? []).filter((c) => !search || `${c.name} ${c.phone}`.toLowerCase().includes(search.toLowerCase()))
   return (
     <>
-      <PageHeader title={t('nav').customers}><button className="btn" onClick={() => setAdd(!add)}>+ {t('c_add2')}</button></PageHeader>
+      <PageHeader title={t('nav').customers}><button className="btn" onClick={() => setAdd(!add)}><Plus size={16} />{t('c_add2')}</button></PageHeader>
       {add && <section className="border-t border-bd pt-3 mb-4"><div className="grid sm:grid-cols-2 gap-x-3"><Field label={t('v_name')} value={n} onChange={(e) => { setN(e.target.value); setErr('') }} error={err} /><Field label={t('c_ph')} type="tel" value={ph} onChange={(e) => setPh(e.target.value)} /></div><button className="btn" onClick={() => (n.trim() ? save.mutate() : setErr(t('req')))}>{t('p_save')}</button></section>}
       <input className="inp !max-w-[300px] mb-3" placeholder={t('c_srch')} value={search} onChange={(e) => setSearch(e.target.value)} aria-label={t('c_srch')} />
       <QueryState loading={q.isLoading} error={q.error} />
@@ -33,7 +34,7 @@ function Detail({ c, sales, back, amt, setAmt, m, setM, pay, err, busy }: { c: C
   const { t } = useT()
   return (
     <div>
-      <button className="lnk" onClick={back}>‹ {t('ret')}</button><PageHeader title={c.name} /><p className="text-mu -mt-2 mb-3">{c.phone}</p>
+      <button className="lnk" onClick={back}><span className="inline-flex items-center gap-1"><ArrowLeft size={14} />{t('ret')}</span></button><PageHeader title={c.name} /><p className="text-mu -mt-2 mb-3">{c.phone}</p>
       <Kpis items={[[t('c_bal'), tzs(c.balance)], [t('d_a'), tzs(c.aging[0])], [t('d_b'), tzs(c.aging[1])], [t('d_c'), tzs(c.aging[2])]]} />
       {c.balance > 0 && <section className="border-t border-bd pt-3 mb-6 max-w-[520px]"><h3 className="font-semibold mb-2">{t('c_rec')}</h3>
         <div className="grid grid-cols-2 gap-3"><Field label={t('e_amt')} type="number" value={amt} onChange={(e) => setAmt(e.target.value)} error={err} /><SelectField label={t('x_pay')} value={m} onChange={(e) => setM(e.target.value as Method)}>{(['cash', 'mm', 'bank'] as Method[]).map((x) => <option key={x} value={x}>{t('x_' + x)}</option>)}</SelectField></div>

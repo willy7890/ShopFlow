@@ -26,6 +26,15 @@ import { useI18n } from '@/src/i18n/I18nProvider'
 import type { TranslationKey } from '@/src/i18n/translations'
 import { formatDateTime, formatNumber } from '@/src/i18n/format'
 import { BarcodeScanner } from '@/src/components/BarcodeScanner'
+import { ArrowRight, ArrowUpDown, History, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react-native'
+
+const AUDIT_ICONS: Record<string, LucideIcon> = {
+  created: Plus,
+  updated: Pencil,
+  stock_adjusted: ArrowUpDown,
+  deleted: Trash2,
+  unknown: History,
+}
 import { productAuditAction, productAuditDetails } from '@/src/domain/productAuditPresentation'
 
 function parseWholeNumber(value: string): number | null {
@@ -370,7 +379,7 @@ export default function ProductsScreen() {
                 onPress={() => confirmRemoveCategory(category)}
                 disabled={saving}
               >
-                <Text style={styles.deleteCategory}>×</Text>
+                <X size={18} color={colors.danger} strokeWidth={2} />
               </Pressable>
             </View>
           ))}
@@ -436,9 +445,11 @@ export default function ProductsScreen() {
             <View key={event.id} style={styles.historyRow}>
               <View style={styles.historyTimeline}>
                 <View style={[styles.historyMarker, styles[`historyMarker_${action}`]]}>
-                  <Text style={[styles.historyMarkerText, styles[`historyMarkerText_${action}`]]}>
-                    {action === 'created' ? '+' : action === 'updated' ? '✎' : action === 'stock_adjusted' ? '↕' : action === 'deleted' ? '×' : '•'}
-                  </Text>
+                  {(() => {
+                    const AuditIcon = AUDIT_ICONS[action] ?? History
+                    const markerColor = action === 'created' ? colors.success : action === 'updated' ? colors.accentPressed : action === 'unknown' ? colors.muted : colors.danger
+                    return <AuditIcon size={15} color={markerColor} strokeWidth={2} />
+                  })()}
                 </View>
                 <View style={styles.historyContent}>
                   <View style={styles.historyHeading}>
@@ -459,14 +470,19 @@ export default function ProductsScreen() {
                       {details.map((detail) => (
                         <View key={detail.key} style={styles.auditDetailRow}>
                           <Text style={styles.auditDetailLabel}>{t(detail.labelKey as TranslationKey)}</Text>
-                          <Text style={styles.auditDetailValue}>
-                            {detail.previous !== undefined
-                              ? `${detail.previous || t('common.uncategorized')} → `
-                              : ''}
-                            {detail.key === 'categoryName' && !detail.current
-                              ? t('common.uncategorized')
-                              : detail.current}
-                          </Text>
+                          <View style={styles.auditDetailValueRow}>
+                            {detail.previous !== undefined ? (
+                              <>
+                                <Text style={styles.auditDetailValue}>{detail.previous || t('common.uncategorized')}</Text>
+                                <ArrowRight size={12} color={colors.muted} strokeWidth={2} />
+                              </>
+                            ) : null}
+                            <Text style={styles.auditDetailValue}>
+                              {detail.key === 'categoryName' && !detail.current
+                                ? t('common.uncategorized')
+                                : detail.current}
+                            </Text>
+                          </View>
                         </View>
                       ))}
                     </View>
@@ -576,7 +592,6 @@ function createStyles(colors: ThemeColors) {
     selectedChip: { backgroundColor: colors.accentSurface, borderColor: colors.accent },
     chipText: { color: colors.text, fontSize: 12, fontWeight: '600' },
     selectedChipText: { color: colors.accentPressed },
-    deleteCategory: { color: colors.danger, fontSize: 21, paddingHorizontal: 4 },
     error: { color: colors.danger, fontSize: 14 },
     listTitle: { color: colors.text, fontSize: 17, fontWeight: '700', marginTop: 2 },
     productCard: { paddingVertical: 13 },
@@ -595,12 +610,6 @@ function createStyles(colors: ThemeColors) {
     historyMarker_stock_adjusted: { backgroundColor: colors.danger + '18', borderColor: colors.danger + '66' },
     historyMarker_deleted: { backgroundColor: colors.danger + '18', borderColor: colors.danger + '66' },
     historyMarker_unknown: { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
-    historyMarkerText: { fontSize: 16, fontWeight: '800' },
-    historyMarkerText_created: { color: colors.success },
-    historyMarkerText_updated: { color: colors.accentPressed },
-    historyMarkerText_stock_adjusted: { color: colors.danger },
-    historyMarkerText_deleted: { color: colors.danger },
-    historyMarkerText_unknown: { color: colors.muted },
     historyContent: { flex: 1, gap: 5 },
     historyHeading: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 7, justifyContent: 'space-between' },
     actionBadge: { alignSelf: 'flex-start', borderRadius: 99, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 3 },
@@ -619,6 +628,7 @@ function createStyles(colors: ThemeColors) {
     auditDetailRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
     auditDetailLabel: { color: colors.muted, fontSize: 12 },
     auditDetailValue: { color: colors.text, flexShrink: 1, fontSize: 12, fontWeight: '600' },
+    auditDetailValueRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
     auditTimestamp: { color: colors.muted, fontSize: 11, paddingTop: 3 },
     duplicateCard: { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
     duplicateTitle: { color: colors.accentText, fontSize: 15, fontWeight: '700' },

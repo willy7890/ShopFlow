@@ -5,6 +5,7 @@ import type { Role } from '@/api/types'
 import { useAuth } from '@/store/auth'
 import { useT } from '@/i18n'
 import { Chip, Field, PageHeader, QueryState, SelectField, Table, useNotify } from '@/components/ui'
+import { Plus } from 'lucide-react'
 
 export const ROLES: Role[] = ['owner', 'manager', 'storemgr', 'cashier', 'accountant', 'invmgr']
 
@@ -87,7 +88,7 @@ export default function Employees() {
     <>
       <PageHeader title={t('nav').employees}>
         <button className="btn" disabled={full} onClick={() => { setAdd(!add); setError('') }}>
-          + {t('em_invite')}
+          <Plus size={16} />{t('em_invite')}
         </button>
       </PageHeader>
       {full && <p className="text-sm border border-dashed border-bd rounded-lg p-2 mb-3">{t('em_limit')}</p>}

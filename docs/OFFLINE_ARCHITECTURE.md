@@ -10,14 +10,14 @@ For a sale, one database transaction validates the business/store/product scope 
 
 Money is stored as integer TZS minor units. Quantities use safe integer base units; fractional units require an explicitly designed scaled-integer representation before being enabled.
 
-## Outbox contract
+## Legacy synchronization code and target boundary
 
-Each local operation has a stable operation ID, entity type/ID, operation name, serialized payload, creation timestamp, attempt count and state (`pending`, `in_progress`, `synced`, `failed`, or `conflict`). A server adapter must submit the ID as an idempotency key. Transport retries must not create duplicate financial records. Conflicts are retained for user review and are never silently overwritten.
+The current mobile schema and services still contain an outbox and remote synchronization paths for selected records. Those paths are legacy functionality and do not meet the required product boundary. Do not add new sync entities, background transport, remote catalog reads, or remote business writes. The shipped business workflows must use local SQLite only and must not require a network connection.
 
-The app sends selected sales, customer/supplier records and cashbook entries through the backend idempotency API. Product edits and stock adjustments are not synced; remote transaction pull and conflict resolution are not implemented. A store-scoped queue displays unresolved records and errors; explicit retry resets failed records only. Conflicts are excluded from automatic retry. Do not treat a local-only operation as visible on another device.
+Until the legacy paths are removed, preserve existing outbox rows as local historical data and do not silently discard or replay them as part of migrations. A planned removal must explicitly handle existing signed-in workspaces and unresolved queue entries without deleting business records. Conflicts and remote-only data must never be presented as synchronized or authoritative local data.
 
 Database backups are complete SQLite snapshots, including private records and password verifiers. Backup files are not encrypted. Restore validates database integrity and supported schema, requires explicit user confirmation, clears online tokens and the active local session, and then migrates the restored database.
 
-## Connectivity boundaries
+## Connectivity boundary
 
-Local catalog, sales, inventory and reports are designed to work offline. Provider payment confirmation, communication between devices, remote administration and remote AI require connectivity. The app must not claim any such remote operation succeeded until it receives a verifiable response.
+Core setup, authentication, catalog, purchases, sales, inventory, finance, reports, exports, backup, and restore must all work locally. No remote payment confirmation, communication between devices, remote administration, cloud authentication, external AI, or other online service is part of the required offline business workflow. Any separately retained administrative tooling must be isolated from local business data and must not gate access to local operations.

@@ -19,7 +19,7 @@ export interface ThemeColors {
 
 export const themeColors: Record<'light' | 'dark', ThemeColors> = {
   light: {
-    accent: '#F47B20',
+    accent: '#FF6A00',
     accentPressed: '#D96312',
     accentSurface: '#FFF5EC',
     accentBorder: '#F9D7BB',
@@ -35,11 +35,11 @@ export const themeColors: Record<'light' | 'dark', ThemeColors> = {
     tab: '#667085',
   },
   dark: {
-    accent: '#FF9B50',
-    accentPressed: '#F47B20',
-    accentSurface: '#38271B',
-    accentBorder: '#694221',
-    accentText: '#FFC18D',
+    accent: '#FF6A00',
+    accentPressed: '#E05D00',
+    accentSurface: '#2A1A0E',
+    accentBorder: '#5C2E0B',
+    accentText: '#FF9D52',
     background: '#121416',
     surface: '#1C2024',
     surfaceMuted: '#262B30',

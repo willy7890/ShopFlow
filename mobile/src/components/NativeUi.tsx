@@ -1,6 +1,6 @@
 import { useState, type PropsWithChildren, type ReactNode } from 'react'
+import { useSegments } from 'expo-router'
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -12,37 +12,50 @@ import {
   type TextInputProps,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import { FlagLanguageToggle } from '@/src/components/FlagLanguageToggle'
+import { ShopFlowLoader } from '@/src/components/ShopFlowLoader'
 import { useTheme, type ThemeColors } from '@/src/theme/colors'
 import { useI18n } from '@/src/i18n/I18nProvider'
+import { ChevronDown, Eye, EyeOff, Globe } from 'lucide-react-native'
 import { passwordVisibilityState, togglePasswordVisibility } from '@/src/domain/passwordVisibility'
 
 export function Screen({
   children,
   keyboardAware = false,
   compact = false,
-}: PropsWithChildren<{ keyboardAware?: boolean; compact?: boolean }>) {
+  header,
+}: PropsWithChildren<{ keyboardAware?: boolean; compact?: boolean; header?: ReactNode }>) {
   const { colors } = useTheme()
+  const segments = useSegments()
+  const inTabLayout = segments[0] === '(tabs)'
   const styles = createStyles(colors)
   const scrollView = (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={[styles.content, compact && styles.compactContent]}
+      contentContainerStyle={[
+        styles.content,
+        compact && styles.compactContent,
+        header != null && styles.contentWithHeader,
+      ]}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
     >
       {children}
     </ScrollView>
   )
+  const content = keyboardAware ? (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={{ flex: 1 }}
+    >
+      {scrollView}
+    </KeyboardAvoidingView>
+  ) : scrollView
+
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      {keyboardAware ? (
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{ flex: 1 }}
-        >
-          {scrollView}
-        </KeyboardAvoidingView>
-      ) : scrollView}
+    <SafeAreaView style={styles.safeArea} edges={inTabLayout ? [] : ['top', 'left', 'right']}>
+      {header ? <View style={styles.headerWrapper}>{header}</View> : null}
+      {content}
     </SafeAreaView>
   )
 }
@@ -120,10 +133,11 @@ export function PasswordField({
           style={styles.passwordVisibility}
           hitSlop={8}
         >
-          <View style={styles.eye}>
-            <View style={styles.eyePupil} />
-            {!visible ? <View style={styles.eyeSlash} /> : null}
-          </View>
+          {visible ? (
+            <EyeOff size={20} color={colors.muted} strokeWidth={2} />
+          ) : (
+            <Eye size={20} color={colors.muted} strokeWidth={2} />
+          )}
         </Pressable>
       </View>
       {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -136,12 +150,14 @@ export function Button({
   onPress,
   disabled = false,
   secondary = false,
+  icon,
   trailing,
 }: {
   label: string
   onPress: () => void
   disabled?: boolean
   secondary?: boolean
+  icon?: ReactNode
   trailing?: ReactNode
 }) {
   const { colors } = useTheme()
@@ -159,6 +175,7 @@ export function Button({
         pressed && !disabled && styles.pressedButton,
       ]}
     >
+      {icon}
       <Text style={[styles.buttonText, secondary && styles.secondaryButtonText]}>{label}</Text>
       {trailing}
     </Pressable>
@@ -166,48 +183,87 @@ export function Button({
 }
 
 export function LoadingState({ label = 'Loading...' }: { label?: string }) {
-  const { colors } = useTheme()
-  const styles = createStyles(colors)
-  return (
-    <View style={styles.loading}>
-      <ActivityIndicator color={colors.accent} />
-      <Text style={styles.subtitle}>{label}</Text>
-    </View>
-  )
+  return <ShopFlowLoader labelSw={label} labelEn={label} />
 }
 
 export function LanguageSelector() {
   const { colors } = useTheme()
   const { language, setLanguage, t } = useI18n()
+  const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const styles = createStyles(colors)
+  const isSw = language === 'sw'
+
   const select = async (option: 'en' | 'sw') => {
     setError(null)
+    setOpen(false)
     try {
       await setLanguage(option)
     } catch {
       setError(t('common.languageSaveError'))
     }
   }
+
   return (
-    <>
-      <View style={styles.languageRow} accessibilityRole="radiogroup">
-        {(['en', 'sw'] as const).map((option) => (
+    <View style={{ position: 'relative', zIndex: 100 }}>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setOpen((prev) => !prev)}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 6,
+          paddingHorizontal: 11,
+          paddingVertical: 7,
+          borderRadius: 999,
+          backgroundColor: colors.surface,
+          borderWidth: 1.5,
+          borderColor: colors.border,
+        }}
+      >
+        <Globe size={16} color={colors.accent} strokeWidth={2} />
+        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+          {isSw ? 'Kiswahili' : 'English'}
+        </Text>
+        <ChevronDown size={14} color={colors.accent} strokeWidth={2} />
+      </Pressable>
+
+      {open && (
+        <View
+          style={{
+            position: 'absolute',
+            top: 44,
+            right: 0,
+            backgroundColor: colors.surface,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: colors.border,
+            shadowColor: '#000',
+            shadowOpacity: 0.15,
+            shadowRadius: 6,
+            elevation: 6,
+            overflow: 'hidden',
+            minWidth: 140,
+            zIndex: 101,
+          }}
+        >
           <Pressable
-            key={option}
-            accessibilityRole="radio"
-            accessibilityState={{ selected: language === option }}
-            onPress={() => void select(option)}
-            style={[styles.languageOption, language === option && styles.languageSelected]}
+            onPress={() => void select('sw')}
+            style={{ paddingVertical: 10, paddingHorizontal: 14, backgroundColor: isSw ? colors.accentSurface : 'transparent' }}
           >
-            <Text style={[styles.languageText, language === option && styles.languageSelectedText]}>
-              {t(option === 'en' ? 'common.english' : 'common.swahili')}
-            </Text>
+            <Text style={{ fontSize: 13, fontWeight: '700', color: isSw ? colors.accent : colors.text }}>Kiswahili</Text>
           </Pressable>
-        ))}
-      </View>
+          <Pressable
+            onPress={() => void select('en')}
+            style={{ paddingVertical: 10, paddingHorizontal: 14, backgroundColor: !isSw ? colors.accentSurface : 'transparent' }}
+          >
+            <Text style={{ fontSize: 13, fontWeight: '700', color: !isSw ? colors.accent : colors.text }}>English</Text>
+          </Pressable>
+        </View>
+      )}
+
       {error ? <Text style={styles.error}>{error}</Text> : null}
-    </>
+    </View>
   )
 }
 
@@ -215,8 +271,15 @@ function createStyles(colors: ThemeColors) {
   return StyleSheet.create({
     safeArea: { flex: 1, backgroundColor: colors.background },
     scroll: { flex: 1, backgroundColor: colors.background },
+    headerWrapper: {
+      paddingHorizontal: 20,
+      paddingTop: Platform.OS === 'android' ? 6 : 4,
+      paddingBottom: 4,
+      zIndex: 10,
+    },
     content: { padding: 20, paddingTop: 64, paddingBottom: 36, gap: 16 },
-    compactContent: { paddingTop: 20, paddingBottom: 24 },
+    contentWithHeader: { paddingTop: 12 },
+    compactContent: { paddingTop: 16, paddingBottom: 24 },
     titleBlock: { gap: 5, marginBottom: 2 },
     pageTitle: { color: colors.text, fontSize: 27, fontWeight: '700' },
     subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20 },
@@ -257,32 +320,13 @@ function createStyles(colors: ThemeColors) {
       paddingHorizontal: 13,
     },
     passwordVisibility: { alignItems: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: 14 },
-    eye: {
-      alignItems: 'center',
-      borderColor: colors.muted,
-      borderRadius: 12,
-      borderWidth: 1.7,
-      height: 15,
-      justifyContent: 'center',
-      overflow: 'hidden',
-      width: 22,
-    },
-    eyePupil: { backgroundColor: colors.muted, borderRadius: 4, height: 7, width: 7 },
-    eyeSlash: {
-      backgroundColor: colors.surface,
-      height: 2,
-      left: -2,
-      position: 'absolute',
-      top: 6,
-      transform: [{ rotate: '-35deg' }],
-      width: 25,
-    },
     error: { color: colors.danger, fontSize: 13 },
     button: {
       alignItems: 'center',
       backgroundColor: colors.accent,
       borderRadius: 12,
       flexDirection: 'row',
+      gap: 8,
       justifyContent: 'center',
       minHeight: 50,
       paddingHorizontal: 16,
@@ -292,20 +336,5 @@ function createStyles(colors: ThemeColors) {
     pressedButton: { backgroundColor: colors.accentPressed },
     buttonText: { color: '#17191C', fontSize: 16, fontWeight: '700' },
     secondaryButtonText: { color: colors.text },
-    loading: { alignItems: 'center', flex: 1, gap: 12, justifyContent: 'center' },
-    languageRow: { flexDirection: 'row', gap: 8 },
-    languageOption: {
-      alignItems: 'center',
-      backgroundColor: colors.surfaceMuted,
-      borderColor: colors.border,
-      borderRadius: 16,
-      borderWidth: 1,
-      justifyContent: 'center',
-      minHeight: 40,
-      paddingHorizontal: 14,
-    },
-    languageSelected: { backgroundColor: colors.accentSurface, borderColor: colors.accent },
-    languageText: { color: colors.text, fontSize: 13, fontWeight: '600' },
-    languageSelectedText: { color: colors.accentPressed },
   })
 }
