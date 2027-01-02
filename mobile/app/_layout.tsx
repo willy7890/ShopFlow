@@ -2,14 +2,15 @@ import { Stack, useSegments } from 'expo-router'
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite'
 import { StatusBar } from 'expo-status-bar'
 import { useEffect, useState } from 'react'
-import { Platform, Text, View } from 'react-native'
+import { Image, Platform, Text, View } from 'react-native'
 import { migrateDatabase } from '@/src/database/migrations'
 import { ThemeProvider } from '@/src/theme/ThemeProvider'
 import { I18nProvider } from '@/src/i18n/I18nProvider'
 import { useTheme } from '@/src/theme/colors'
 import { LicenseGuard } from '@/src/components/LicenseGuard'
-import { LoaderProvider } from '@/src/components/ShopFlowLoader'
+import { LoaderProvider, SHOPFLOW_LOGO } from '@/src/components/ShopFlowLoader'
 import { resumeRouteFromSegments } from '@/src/domain/resumeRoute'
+import { markStartup, measureStartup } from '@/src/utils/startupPerformance'
 
 export default function RootLayout() {
   const [databaseGate, setDatabaseGate] = useState<'checking' | 'ready' | 'busy' | 'unsupported' | 'error'>(
@@ -17,6 +18,7 @@ export default function RootLayout() {
   )
 
   useEffect(() => {
+    markStartup('root-layout-mounted')
     if (Platform.OS !== 'web') return
 
     type ExclusiveLockManager = {
@@ -62,6 +64,7 @@ export default function RootLayout() {
           : 'Opening the local ShopFlow database…'
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, backgroundColor: '#f6f7f8' }}>
+        <Image accessibilityLabel="ShopFlow" source={SHOPFLOW_LOGO} resizeMode="cover" style={{ width: 64, height: 64, borderRadius: 18, marginBottom: 14 }} />
         <Text accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700', marginBottom: 12, color: '#20252b' }}>
           {databaseGate === 'busy' ? 'ShopFlow is open elsewhere' : 'ShopFlow'}
         </Text>
@@ -82,7 +85,7 @@ export default function RootLayout() {
   }
 
   return (
-    <SQLiteProvider databaseName="shopflow.db" onInit={migrateDatabase}>
+    <SQLiteProvider databaseName="shopflow.db" onInit={(database) => measureStartup('database-migrations', () => migrateDatabase(database))}>
       <I18nProvider>
         <ThemeProvider>
           <LoaderProvider>
@@ -99,6 +102,10 @@ function RootStack() {
   const database = useSQLiteContext()
   const segments = useSegments()
   const resumeRoute = resumeRouteFromSegments(segments)
+
+  useEffect(() => {
+    markStartup('root-stack-mounted')
+  }, [])
 
   useEffect(() => {
     if (!resumeRoute) return
