@@ -36,7 +36,7 @@ export const useSync = create<SyncStore>((set, get) => ({
 }))
 export const isOffline = () => useSync.getState().forceOffline || !navigator.onLine
 export const useOffline = () => { const f = useSync((s) => s.forceOffline); return f || !navigator.onLine }
-export function wireConnectivity() {
+export function wireConnectivity(): Promise<void> {
   addEventListener('online', () => useSync.getState().run())
-  useSync.getState().hydrate()
+  return useSync.getState().hydrate()
 }
