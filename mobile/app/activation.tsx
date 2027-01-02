@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
+import { useSQLiteContext } from 'expo-sqlite'
 import { useRouter } from 'expo-router'
+import * as Clipboard from 'expo-clipboard'
 import {
+  Image,
   Linking,
   Platform,
   Pressable,
@@ -11,7 +14,7 @@ import {
 } from 'react-native'
 
 import { Card, Screen } from '@/src/components/NativeUi'
-import { ShopFlowLoader, useLoader } from '@/src/components/ShopFlowLoader'
+import { SHOPFLOW_LOGO, ShopFlowLoader, useLoader } from '@/src/components/ShopFlowLoader'
 import ActivationKeyScreen from '@/src/screens/ActivationKeyScreen'
 import {
   activateDevice,
@@ -28,6 +31,7 @@ import {
 } from '@/src/repositories/pendingWorkspaceSetup'
 import { useI18n } from '@/src/i18n/I18nProvider'
 import { useTheme, type ThemeColors } from '@/src/theme/colors'
+import { addPendingPayment, saveLicenseRecord } from '@/src/services/licenseLocal'
 
 const ORANGE = '#FF6A00'
 const ORANGE_SOFT = '#FFF1E6'
@@ -48,30 +52,30 @@ const PLANS: Record<PlanChoice, Plan> = {
   P1: {
     tier: 'P1',
     label: 'P1',
-    price: '20,000',
-    sw: 'Awamu 1 (Siku 1-10) — TSH 20,000',
-    en: 'Installment 1 (Days 1-10) — TSH 20,000',
+    price: '12,000',
+    sw: 'Awamu 1 (Siku 1-10) — TSH 12,000',
+    en: 'Installment 1 (Days 1-10) — TSH 12,000',
   },
   P2: {
     tier: 'P2',
     label: 'P2',
-    price: '20,000',
-    sw: 'Awamu 2 (Siku 11-20) — TSH 20,000',
-    en: 'Installment 2 (Days 11-20) — TSH 20,000',
+    price: '12,000',
+    sw: 'Awamu 2 (Siku 11-20) — TSH 12,000',
+    en: 'Installment 2 (Days 11-20) — TSH 12,000',
   },
   P3: {
     tier: 'FULL',
     label: 'P3',
-    price: '20,000',
-    sw: 'Awamu 3 ya Mwisho — TSH 20,000',
-    en: 'Final Installment 3 — TSH 20,000',
+    price: '12,000',
+    sw: 'Awamu 3 ya Mwisho — TSH 12,000',
+    en: 'Final Installment 3 — TSH 12,000',
   },
   FULL: {
     tier: 'FULL',
     label: 'FULL',
-    price: '50,000',
-    sw: 'Malipo Kamili — TSH 50,000 (Okoa TSH 10,000)',
-    en: 'Full Payment — TSH 50,000 (Save TSH 10,000)',
+    price: '30,000',
+    sw: 'Malipo Kamili — TSH 30,000',
+    en: 'Full Payment — TSH 30,000',
   },
 }
 
@@ -168,6 +172,7 @@ export default function ActivationScreen() {
   const { colors, mode } = useTheme()
   const { language } = useI18n()
   const router = useRouter()
+  const database = useSQLiteContext()
 
   const sw = language === 'sw'
   const styles = createStyles(colors)
@@ -192,6 +197,8 @@ export default function ActivationScreen() {
 
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [requestMessage, setRequestMessage] = useState<string | null>(null)
+  const [messagingFallback, setMessagingFallback] = useState(false)
 
   const [checking, setChecking] = useState(false)
   const [sending, setSending] = useState(false)
@@ -238,15 +245,15 @@ export default function ActivationScreen() {
           setSelectedPlan('P2')
           setNotice(
             sw
-              ? 'Muda wa Awamu 1 (siku 10) umeisha. Data zako ziko salama — lipia Awamu 2 (TSH 20,000).'
-              : 'Installment 1 (10 days) ended. Your data is safe — pay Installment 2 (TSH 20,000).',
+              ? 'Muda wa Awamu 1 (siku 10) umeisha. Data zako ziko salama — lipia Awamu 2 (TSH 12,000).'
+              : 'Installment 1 (10 days) ended. Your data is safe — pay Installment 2 (TSH 12,000).',
           )
         } else if (status.tier === 'P2' && !status.approved) {
           setSelectedPlan('P3')
           setNotice(
             sw
-              ? 'Muda wa Awamu 2 umeisha. Lipia Awamu 3 (TSH 20,000) kufungua moja kwa moja.'
-              : 'Installment 2 ended. Pay Installment 3 (TSH 20,000) to unlock permanently.',
+              ? 'Muda wa Awamu 2 umeisha. Lipia Awamu 3 (TSH 12,000) kufungua moja kwa moja.'
+              : 'Installment 2 ended. Pay Installment 3 (TSH 12,000) to unlock permanently.',
           )
         }
       } catch {
@@ -328,6 +335,29 @@ export default function ActivationScreen() {
     )
   }
 
+  const copyRequestMessage = async (message: string) => {
+    try {
+      await Clipboard.setStringAsync(message)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const showMessagingFallback = async (message: string) => {
+    setMessagingFallback(true)
+    const copied = await copyRequestMessage(message)
+    setNotice(
+      copied
+        ? sw
+          ? 'Imeshindwa kufungua programu ya ujumbe. Ujumbe wa uanzishaji umenakiliwa. Unaweza kuutuma wewe mwenyewe.'
+          : 'Unable to open the messaging application. The activation message has been copied. You can send it manually.'
+        : sw
+          ? 'Imeshindwa kufungua programu ya ujumbe. Nakili ujumbe hapo chini na uutume wewe mwenyewe.'
+          : 'Unable to open the messaging application. Copy the message below and send it manually.',
+    )
+  }
+
   const sendRequest = async (channel: 'wa' | 'sms') => {
     if (!cleanRef) {
       setError(
@@ -349,32 +379,97 @@ export default function ActivationScreen() {
       return
     }
 
+    const messageText = buildRequestMessage()
+    const message = encodeURIComponent(messageText)
+    setRequestMessage(messageText)
+    setMessagingFallback(false)
     setError(null)
     setSending(true)
     setRequesting(true)
 
+    // On mobile web, open the tab synchronously in the tap handler (before
+    // any await) so popup blockers allow it. `noopener` would return null.
+    let webWindow: Window | null = null
+    if (channel === 'wa' && Platform.OS === 'web') {
+      webWindow = window.open('', '_blank')
+    }
+
     try {
-      const message = encodeURIComponent(buildRequestMessage())
+      const installmentNumber = selectedPlan === 'P1' ? 1 : selectedPlan === 'P2' ? 2 : selectedPlan === 'P3' ? 3 : 0
+      const expectedAmountMinor = selectedPlan === 'FULL' ? 3000000 : 1200000
+      try {
+        await addPendingPayment(database, null, installmentNumber, expectedAmountMinor, cleanRef)
+      } catch (reason) {
+        // Recording the pending payment must not block or be misreported as
+        // a messaging failure.
+        console.warn('Could not record pending payment:', reason)
+      }
 
       if (channel === 'wa') {
-        const deepLink = `whatsapp://send?phone=${SUPPORT_PHONE}&text=${message}`
         const webLink = `https://wa.me/${SUPPORT_PHONE}?text=${message}`
-        const supported = await Linking.canOpenURL(deepLink)
-        await Linking.openURL(supported ? deepLink : webLink)
+        if (Platform.OS === 'web') {
+          if (webWindow) {
+            webWindow.location.href = webLink
+          } else if (!window.open(webLink, '_blank')) {
+            throw new Error('WhatsApp could not be opened')
+          }
+        } else {
+          const deepLink = `whatsapp://send?phone=${SUPPORT_PHONE}&text=${message}`
+          let opened = false
+          try {
+            if (await Linking.canOpenURL(deepLink).catch(() => false)) {
+              await Linking.openURL(deepLink)
+              opened = true
+            }
+          } catch {
+            opened = false
+          }
+          // wa.me opens the WhatsApp app when installed, else WhatsApp Web.
+          if (!opened) await Linking.openURL(webLink)
+        }
+        setNotice(
+          sw
+            ? 'WhatsApp imefunguliwa na ombi lako la Activation Key liko tayari kutumwa.'
+            : 'WhatsApp opened with your activation request ready to send.',
+        )
       } else {
-        const separator = Platform.OS === 'ios' ? '&' : '?'
-        const smsUrl = `sms:+${SUPPORT_PHONE}${separator}body=${message}`
-        await Linking.openURL(smsUrl)
+        const smsUrl = Platform.OS === 'ios'
+          ? `sms:+${SUPPORT_PHONE}&body=${message}`
+          : `sms:+${SUPPORT_PHONE}?body=${message}`
+        if (Platform.OS === 'web') {
+          const userAgent = navigator.userAgent
+          const isMobileWeb = /Android|iPhone|iPad|iPod/i.test(userAgent)
+            || (/Macintosh/i.test(userAgent) && navigator.maxTouchPoints > 1)
+          // Desktop browsers usually have no SMS handler and fail silently.
+          if (!isMobileWeb) throw new Error('SMS is not available on this device')
+          window.location.href = smsUrl
+        } else {
+          const supported = await Linking.canOpenURL(smsUrl).catch(() => false)
+          if (!supported) throw new Error('SMS is not available on this device')
+          await Linking.openURL(smsUrl)
+        }
+        setNotice(
+          sw
+            ? 'SMS imefunguliwa na ombi lako la Activation Key liko tayari kutumwa.'
+            : 'SMS opened with your activation request ready to send.',
+        )
       }
     } catch {
-      setError(
-        sw
-          ? 'Imeshindwa kufungua app ya ujumbe.'
-          : 'Could not open messaging app.',
-      )
+      await showMessagingFallback(messageText)
     } finally {
       setSending(false)
       setRequesting(false)
+    }
+  }
+
+  const handleCopyRequestMessage = async () => {
+    if (!requestMessage) return
+    if (await copyRequestMessage(requestMessage)) {
+      setNotice(
+        sw
+          ? 'Ujumbe wa uanzishaji umenakiliwa.'
+          : 'Activation message copied.',
+      )
     }
   }
 
@@ -405,6 +500,15 @@ export default function ActivationScreen() {
         return
       }
 
+      const status = await getLicenseStatus()
+      await saveLicenseRecord(
+        database,
+        status,
+        inputKey.trim(),
+        '',
+        await getDeviceCode(),
+      )
+
       clearPendingWorkspaceSetup()
       router.replace('/login')
     } catch {
@@ -427,6 +531,13 @@ export default function ActivationScreen() {
       if (info.activationKey) {
         const unlockedTier = await activateDevice(info.activationKey)
         if (unlockedTier) {
+          await saveLicenseRecord(
+            database,
+            await getLicenseStatus(),
+            info.activationKey,
+            '',
+            await getDeviceCode(),
+          )
           clearPendingWorkspaceSetup()
           router.replace('/(tabs)')
           return
@@ -483,10 +594,16 @@ export default function ActivationScreen() {
           <View style={styles.pill}>
             <Text style={styles.pillText}>
               {sw
-                ? 'Full 50,000 • Au 3 x 20,000'
-                : 'Full 50,000 • Or 3 x 20,000'}
+                ? 'Full 30,000 • Au 3 x 12,000'
+                : 'Full 30,000 • Or 3 x 12,000'}
             </Text>
           </View>
+          <Image
+            accessibilityLabel="ShopFlow"
+            source={SHOPFLOW_LOGO}
+            resizeMode="cover"
+            style={styles.topLogo}
+          />
         </View>
 
         <Text style={styles.title}>
@@ -565,7 +682,11 @@ export default function ActivationScreen() {
                     key={choice}
                     accessibilityRole="button"
                     accessibilityState={{ selected: active }}
-                    onPress={() => setSelectedPlan(choice)}
+                    onPress={() => {
+                      setSelectedPlan(choice)
+                      setRequestMessage(null)
+                      setMessagingFallback(false)
+                    }}
                     style={[
                       styles.tierBtn,
                       active && styles.tierBtnActive,
@@ -605,6 +726,8 @@ export default function ActivationScreen() {
               value={txRef}
               onChangeText={(value) => {
                 setTxRef(value.toUpperCase())
+                setRequestMessage(null)
+                setMessagingFallback(false)
                 if (error) setError(null)
               }}
               placeholder="XIEURIWUT857"
@@ -648,6 +771,29 @@ export default function ActivationScreen() {
                 </Text>
               </Pressable>
             </View>
+
+            {requestMessage ? (
+              <View style={styles.fallbackWrap}>
+                {messagingFallback ? (
+                  <Text selectable style={styles.fallbackMessage}>
+                    {requestMessage}
+                  </Text>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={sending}
+                  onPress={() => void handleCopyRequestMessage()}
+                  style={({ pressed }) => [
+                    styles.channelBtn,
+                    (pressed || sending) && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.channelBtnText}>
+                    {sw ? 'Nakili Ujumbe' : 'Copy Message'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
 
             <View style={styles.divider} />
 
@@ -751,6 +897,11 @@ function createStyles(colors: ThemeColors) {
       color: ORANGE,
       fontSize: 11,
       fontWeight: '700',
+    },
+    topLogo: {
+      width: 38,
+      height: 38,
+      borderRadius: 11,
     },
     title: {
       color: colors.text,
@@ -876,6 +1027,20 @@ function createStyles(colors: ThemeColors) {
       color: ORANGE,
       fontSize: 13,
       fontWeight: '700',
+    },
+    fallbackWrap: {
+      gap: 8,
+      marginTop: 10,
+    },
+    fallbackMessage: {
+      color: colors.muted,
+      fontSize: 12,
+      lineHeight: 18,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      padding: 10,
+      backgroundColor: colors.surface,
     },
     divider: {
       height: 1,
