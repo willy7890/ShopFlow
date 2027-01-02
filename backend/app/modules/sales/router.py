@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -11,12 +11,12 @@ from app.core.database import get_db
 from app.core.dependencies import get_business_membership, get_current_user, require_roles
 from app.modules.auth.models import User
 from app.modules.audit.service import record_product_event
-from app.modules.businesses.models import Membership, Store
+from app.modules.businesses.models import Business, Membership, Store
 from app.modules.catalog.models import Category, Product, ProductVariant
 from app.modules.customers.models import Customer, CustomerLedgerEntry
 from app.modules.finance.models import CashbookEntry
 from app.modules.inventory.models import InventoryBalance, StockMovement
-from app.modules.sales.models import Sale, SaleItem, SalePayment, SaleRefund
+from app.modules.sales.models import Receipt, Sale, SaleItem, SalePayment, SaleRefund
 from app.modules.sales.schemas import (
     RefundOut,
     SaleCreate,
@@ -47,6 +47,10 @@ def _safe_decimal(value: object) -> Decimal:
         raise HTTPException(status_code=422, detail="Invalid numeric value provided.")
 
 
+def _money_string(value: object) -> str:
+    return str(Decimal(str(value or 0)).quantize(Decimal("0.01")))
+
+
 def _ensure_store_access(member: Membership, store_id: str, db: Session) -> Store:
     store = (
         db.query(Store)
@@ -67,6 +71,137 @@ def _sale_for_business(sale_id: str, membership: Membership, db: Session) -> Sal
     if membership.role != "owner" and sale.store_id not in (membership.store_access or []):
         raise HTTPException(status_code=403, detail="You do not have access to this sale's store.")
     return sale
+
+
+def _sale_for_receipt(sale_ref: str, membership: Membership, db: Session) -> Sale:
+    sale = (
+        db.query(Sale)
+        .filter(Sale.business_id == membership.business_id, (Sale.id == sale_ref) | (Sale.sale_number == sale_ref))
+        .first()
+    )
+    if not sale:
+        raise HTTPException(status_code=404, detail="Sale not found.")
+    if membership.role != "owner" and sale.store_id not in (membership.store_access or []):
+        # Super-admin synthetic memberships carry role "owner"; store managers keep their store scope.
+        raise HTTPException(status_code=403, detail="You do not have access to this sale's store.")
+    return sale
+
+
+def _receipt_payload(sale: Sale, db: Session, receipt: Receipt | None = None) -> dict:
+    business = db.get(Business, sale.business_id)
+    store = db.get(Store, sale.store_id)
+    cashier = db.get(User, sale.created_by) if sale.created_by else None
+    items = db.query(SaleItem).filter(SaleItem.sale_id == sale.id).order_by(SaleItem.product_name, SaleItem.id).all()
+    payments = db.query(SalePayment).filter(SalePayment.sale_id == sale.id).order_by(SalePayment.created_at, SalePayment.id).all()
+    total = Decimal(str(sale.total_amount))
+    paid = Decimal(str(sale.paid_amount))
+    due = Decimal(str(sale.balance_due))
+    show = lambda value: True if value is None else bool(value)  # noqa: E731 - pre-migration rows default to shown
+    business_info = {
+        "name": business.name if business else "",
+        "logo_url": business.logo_url if business else None,
+        "address": (business.address or (store.address if store else None)) if business and show(business.show_business_address) else None,
+        "phone": business.phone if business and show(business.show_business_phone) else None,
+        "email": business.email if business and show(business.show_business_email) else None,
+        "tin_vat": business.tin_vat if business and show(business.show_business_tin_vat) else None,
+        "paper_size": (business.receipt_paper_size or "80mm") if business else "80mm",
+        "footer_message": (business.receipt_footer or "Thank you for shopping with us!") if business else "Thank you for shopping with us!",
+    }
+    return {
+        # Legacy keys (existing consumers/tests)
+        "sale_number": sale.sale_number,
+        "store_id": sale.store_id,
+        "customer_name": sale.customer_name,
+        "status": sale.status,
+        "subtotal": _money_string(sale.subtotal),
+        "discount": _money_string(sale.discount),
+        "tax_amount": "0.00",
+        "total_amount": _money_string(total),
+        "paid_amount": _money_string(paid),
+        "balance_due": _money_string(due),
+        "change_amount": _money_string(max(paid - total, Decimal("0"))),
+        "currency": "TZS",
+        "items": [
+            {
+                "variant_id": item.variant_id,
+                "product_name": item.product_name,
+                "variant_name": item.variant_name,
+                "name": f"{item.product_name} {item.variant_name}".strip(),
+                "sku": item.sku,
+                "quantity": str(item.quantity),
+                "unit_price": _money_string(item.unit_price),
+                "discount": _money_string(item.discount),
+                "line_total": _money_string(item.line_total),
+            }
+            for item in items
+        ],
+        "payments": [
+            {
+                "method": payment.method,
+                "amount": _money_string(payment.amount),
+                "reference": payment.reference,
+                "status": payment.status,
+            }
+            for payment in payments
+        ],
+        "payment_methods": sorted({payment.method for payment in payments}),
+        "created_at": sale.created_at.isoformat() if sale.created_at else None,
+        # Receipt metadata
+        "id": receipt.id if receipt else None,
+        "sale_id": sale.id,
+        "receipt_number": sale.sale_number,
+        "receipt_id": receipt.id if receipt else None,
+        "customer_phone": sale.customer_phone,
+        "cashier_name": cashier.full_name if cashier else None,
+        "store_name": store.name if store else None,
+        "transaction_date": sale.created_at.date().isoformat() if sale.created_at else None,
+        "transaction_time": sale.created_at.time().isoformat(timespec="seconds") if sale.created_at else None,
+        "business": business_info,
+        "print_count": receipt.print_count if receipt else 0,
+        "reprint_count": receipt.reprint_count if receipt else 0,
+        "generated_at": receipt.created_at.isoformat() if receipt and receipt.created_at else None,
+    }
+
+
+def _ensure_receipt(sale: Sale, membership: Membership, db: Session, user: User | None) -> Receipt:
+    if sale.status in {"voided", "cancelled", "void"}:
+        raise HTTPException(status_code=409, detail="A receipt cannot be generated for a voided or cancelled sale.")
+    existing = db.query(Receipt).filter(Receipt.sale_id == sale.id).first()
+    if existing:
+        return existing
+    receipt = Receipt(
+        business_id=membership.business_id,
+        sale_id=sale.id,
+        receipt_number=sale.sale_number,
+        generated_by=user.id if user else None,
+        print_count=0,
+        reprint_count=0,
+    )
+    db.add(receipt)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        existing = db.query(Receipt).filter(Receipt.sale_id == sale.id).first()
+        if existing:
+            return existing
+        raise
+    receipt.snapshot = _receipt_payload(sale, db, receipt)
+    db.commit()
+    db.refresh(receipt)
+    return receipt
+
+
+def _receipt_response(sale: Sale, db: Session, receipt: Receipt | None) -> dict:
+    if receipt is not None and receipt.snapshot:
+        payload = dict(receipt.snapshot)
+        payload["print_count"] = receipt.print_count
+        payload["reprint_count"] = receipt.reprint_count
+        payload["receipt_id"] = receipt.id
+        payload["id"] = receipt.id
+        payload["generated_at"] = receipt.created_at.isoformat() if receipt.created_at else None
+        return payload
+    return _receipt_payload(sale, db, receipt)
 
 
 @router.post("", response_model=SaleOut, status_code=201)
@@ -110,8 +245,8 @@ def _create_sale(
             detail="Mobile-money payments are unavailable until the Vodacom Tanzania provider is integrated.",
         )
 
-    sale_lines: list[tuple[ProductVariant, Decimal]] = []
     subtotal = Decimal("0")
+    discount_total = Decimal("0")
     for line in payload.items:
         variant = (
             db.query(ProductVariant)
@@ -130,6 +265,8 @@ def _create_sale(
         unit_price = line.unit_price if line.unit_price is not None else variant.selling_price
         if unit_price < Decimal("0"):
             raise HTTPException(status_code=422, detail="Item price cannot be negative.")
+        line_subtotal = unit_price * line.quantity
+        line_discount = min(line.discount, line_subtotal)
         if variant.track_stock:
             balance = (
                 db.query(InventoryBalance)
@@ -144,13 +281,19 @@ def _create_sale(
             available = Decimal(str(balance.quantity)) if balance else Decimal("0")
             if available < line.quantity:
                 raise HTTPException(status_code=400, detail=f"Insufficient stock for {product.name}. Available {available}.")
-        line_total = unit_price * line.quantity
-        subtotal += line_total
-        sale_lines.append((variant, line.quantity))
-
+        subtotal += line_subtotal
+        discount_total += line_discount
+    total_amount = subtotal - discount_total
     payment_total = sum((_safe_decimal(payment.amount) for payment in payload.payments), Decimal("0"))
-    if payment_total > subtotal + Decimal("0.01"):
-        raise HTTPException(status_code=422, detail="Payment total cannot exceed the sale total.")
+    paid_total = sum(
+        (_safe_decimal(payment.amount) for payment in payload.payments if payment.method != "credit"),
+        Decimal("0"),
+    )
+    if payment_total > total_amount and (
+        any(payment.method == "credit" for payment in payload.payments)
+        or any(payment.method != "cash" for payment in payload.payments if payment.amount > 0)
+    ):
+        raise HTTPException(status_code=422, detail="Only a cash payment may exceed the sale total.")
 
     customer: Customer | None = None
     if payload.customer_id:
@@ -170,12 +313,12 @@ def _create_sale(
         sale_number=sale_number,
         customer_name=(payload.customer_name.strip() if payload.customer_name else customer.name if customer else None),
         customer_phone=(payload.customer_phone.strip() if payload.customer_phone else customer.phone if customer else None),
-        status=_normalize_sale_status(subtotal, payment_total),
+        status=_normalize_sale_status(total_amount, paid_total),
         subtotal=subtotal,
-        discount=Decimal("0"),
-        total_amount=subtotal,
-        paid_amount=payment_total,
-        balance_due=subtotal - payment_total,
+        discount=discount_total,
+        total_amount=total_amount,
+        paid_amount=paid_total,
+        balance_due=max(total_amount - paid_total, Decimal("0")),
         idempotency_key=payload.idempotency_key,
         note=payload.note,
         created_by=current_user.id,
@@ -191,7 +334,9 @@ def _create_sale(
         if not product:
             raise HTTPException(status_code=404, detail=f"Product for {line.variant_id} not found.")
         unit_price = line.unit_price if line.unit_price is not None else variant.selling_price
-        line_total = unit_price * line.quantity
+        line_subtotal = unit_price * line.quantity
+        line_discount = min(line.discount, line_subtotal)
+        line_total = line_subtotal - line_discount
         balance = None
         unit_cost = variant.purchase_price
         if variant.track_stock:
@@ -225,6 +370,7 @@ def _create_sale(
                 sku=variant.sku,
                 quantity=line.quantity,
                 unit_price=unit_price,
+                discount=line_discount,
                 line_total=line_total,
                 unit_cost=unit_cost,
             )
@@ -290,7 +436,7 @@ def _create_sale(
                 note=payment.note,
                 created_by=current_user.id,
             ))
-        if sale.customer_id:
+        if sale.customer_id and payment.method != "credit":
             db.add(
                 CustomerLedgerEntry(
                     business_id=membership.business_id,
@@ -329,6 +475,18 @@ def _create_sale(
             )
         )
 
+    db.flush()
+    receipt = Receipt(
+        business_id=membership.business_id,
+        sale_id=sale.id,
+        receipt_number=sale.sale_number,
+        generated_by=current_user.id,
+        print_count=0,
+        reprint_count=0,
+    )
+    db.add(receipt)
+    db.flush()
+    receipt.snapshot = _receipt_payload(sale, db, receipt)
     db.commit()
     db.refresh(sale)
     sale.items = db.query(SaleItem).filter(SaleItem.sale_id == sale.id).order_by(SaleItem.product_name).all()
@@ -370,6 +528,46 @@ def list_recent_sales(
     elif membership.role != "owner":
         query = query.filter(Sale.store_id.in_(membership.store_access or []))
     return query.order_by(Sale.created_at.desc()).limit(limit).all()
+
+
+@router.get("/receipts")
+def list_receipts(
+    search: str | None = Query(default=None),
+    customer: str | None = Query(default=None),
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    payment_method: str | None = Query(default=None),
+    store_id: str | None = Query(default=None),
+    membership: Membership = Depends(get_business_membership),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Sale).filter(
+        Sale.business_id == membership.business_id,
+        Sale.status.notin_(("voided", "cancelled", "void")),
+    )
+    if store_id:
+        _ensure_store_access(membership, store_id, db)
+        query = query.filter(Sale.store_id == store_id)
+    elif membership.role != "owner":
+        query = query.filter(Sale.store_id.in_(membership.store_access or []))
+    if search:
+        term = f"%{search.strip().lower()}%"
+        query = query.filter(Sale.sale_number.ilike(term) | Sale.customer_name.ilike(term))
+    if customer:
+        query = query.filter(Sale.customer_name.ilike(f"%{customer.strip().lower()}%"))
+    if date_from:
+        query = query.filter(Sale.created_at >= datetime.fromisoformat(f"{date_from}T00:00:00+00:00"))
+    if date_to:
+        query = query.filter(Sale.created_at < datetime.fromisoformat(f"{date_to}T00:00:00+00:00") + timedelta(days=1))
+    if payment_method:
+        method = "mobile_money" if payment_method == "mm" else payment_method
+        query = query.filter(Sale.id.in_(db.query(SalePayment.sale_id).filter(SalePayment.method == method)))
+    sales = query.order_by(Sale.created_at.desc()).all()
+    results = []
+    for sale in sales:
+        receipt = db.query(Receipt).filter(Receipt.sale_id == sale.id).first()
+        results.append(_receipt_response(sale, db, receipt))
+    return results
 
 
 @router.get("/{sale_id}", response_model=SaleOut)
@@ -691,37 +889,43 @@ def get_receipt(
     sale_id: str,
     membership: Membership = Depends(get_business_membership),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    sale = _sale_for_business(sale_id, membership, db)
-    items = db.query(SaleItem).filter(SaleItem.sale_id == sale.id).all()
-    payments = db.query(SalePayment).filter(SalePayment.sale_id == sale.id).all()
-    return {
-        "sale_number": sale.sale_number,
-        "store_id": sale.store_id,
-        "customer_name": sale.customer_name,
-        "status": sale.status,
-        "subtotal": str(sale.subtotal),
-        "total_amount": str(sale.total_amount),
-        "paid_amount": str(sale.paid_amount),
-        "balance_due": str(sale.balance_due),
-        "items": [
-            {
-                "variant_id": item.variant_id,
-                "product_name": item.product_name,
-                "quantity": str(item.quantity),
-                "unit_price": str(item.unit_price),
-                "line_total": str(item.line_total),
-            }
-            for item in items
-        ],
-        "payments": [
-            {
-                "method": payment.method,
-                "amount": str(payment.amount),
-                "reference": payment.reference,
-                "status": payment.status,
-            }
-            for payment in payments
-        ],
-        "created_at": sale.created_at.isoformat(),
-    }
+    sale = _sale_for_receipt(sale_id, membership, db)
+    receipt = _ensure_receipt(sale, membership, db, current_user)
+    return _receipt_response(sale, db, receipt)
+
+
+@router.post("/{sale_id}/receipt/print")
+def record_receipt_print(
+    sale_id: str,
+    membership: Membership = Depends(require_roles("owner", "business_manager", "manager", "store_manager", "cashier", "accountant")),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Record a print of an existing receipt. Never creates a sale or moves stock."""
+    sale = _sale_for_receipt(sale_id, membership, db)
+    receipt = _ensure_receipt(sale, membership, db, current_user)
+    receipt.print_count = (receipt.print_count or 0) + 1
+    receipt.last_printed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(receipt)
+    return _receipt_response(sale, db, receipt)
+
+
+@router.post("/{sale_id}/receipt/reprint")
+def reprint_receipt(
+    sale_id: str,
+    membership: Membership = Depends(require_roles("owner", "business_manager", "manager", "store_manager", "cashier", "accountant")),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Reprint an existing receipt. Never creates a sale or moves stock."""
+    sale = _sale_for_receipt(sale_id, membership, db)
+    receipt = _ensure_receipt(sale, membership, db, current_user)
+    receipt.print_count = (receipt.print_count or 0) + 1
+    receipt.reprint_count = (receipt.reprint_count or 0) + 1
+    receipt.last_printed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(receipt)
+    return _receipt_response(sale, db, receipt)
