@@ -11,7 +11,14 @@ import { useI18n } from '@/src/i18n/I18nProvider'
 import { useTheme } from '@/src/theme/colors'
 
 const ORANGE = '#FF6A00'
-const ORANGE_SOFT = '#FFF1E6'
+
+/**
+ * Tight-cropped ShopFlow mark for in-app display (no white padding, so it
+ * fills its frame edge-to-edge). The padded, centred icon.png /
+ * splash-icon.png masters are used only by app.json for the launcher
+ * icon and native splash screen.
+ */
+export const SHOPFLOW_LOGO = require('../../assets/images/logo-mark.png')
 
 interface LoaderContextType {
   showLoader: (labelSw?: string, labelEn?: string) => void
@@ -90,7 +97,7 @@ export function ShopFlowLoader({
     <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       <View style={styles.logoRing}>
         <Image
-          source={require('../../assets/images/icon.png')}
+          source={SHOPFLOW_LOGO}
           resizeMode="cover"
           style={styles.logo}
         />
@@ -149,16 +156,11 @@ const styles = StyleSheet.create({
   logoRing: {
     width: 66,
     height: 66,
-    borderRadius: 20,
-    padding: 4,
-    backgroundColor: ORANGE_SOFT,
-    borderWidth: 1.5,
-    borderColor: ORANGE,
   },
   logo: {
     width: '100%',
     height: '100%',
-    borderRadius: 15,
+    borderRadius: 18,
   },
   brand: {
     fontSize: 20,
