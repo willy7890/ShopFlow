@@ -54,10 +54,8 @@ async function getPaymentApiBase(): Promise<string> {
 }
 
 const BUDGET_PRESETS = [
-  5000,
-  10000,
-  20000,
-  50000,
+  12000,
+  30000,
 ];
 
 const POLL_INTERVAL_MS = 3000;
@@ -176,12 +174,12 @@ interface ActivationKeyScreenProps {
 }
 
 const DARK_PALETTE = {
-  bg: '#0B0F17',
-  card: '#131926',
-  innerBg: '#0E1420',
-  border: '#232C3F',
-  text: '#F1F5F9',
-  muted: '#94A3B8',
+  bg: '#171A1D',
+  card: '#23272B',
+  innerBg: '#1D2125',
+  border: '#3D444B',
+  text: '#F2F4F7',
+  muted: '#ADB4BE',
 };
 
 const LIGHT_PALETTE = {
@@ -203,10 +201,10 @@ export default function ActivationKeyScreen({
   const [language, setLanguage] =
     useState<Language>(initialLanguage);
 
-  const [amount, setAmount] = useState<number>(20000);
+  const [amount, setAmount] = useState<number>(30000);
 
   const [customAmount, setCustomAmount] =
-    useState<string>('20000');
+    useState<string>('30000');
 
   const [provider, setProvider] =
     useState<MnoProvider>('Mpesa');
@@ -660,7 +658,7 @@ export default function ActivationKeyScreen({
 
               if (formError) setFormError('');
             }}
-            placeholder="20000"
+            placeholder="30000"
             placeholderTextColor={palette.muted}
             style={[
               styles.input,
