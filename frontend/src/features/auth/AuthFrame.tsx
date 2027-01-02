@@ -23,7 +23,7 @@ export function AuthFrame({ children, reverse, title }: { children: ReactNode; r
             style={{ background: 'linear-gradient(135deg,#0f3a42 0%,#1d7f8c 55%,#35b5c3 100%)' }}>
             <span className="max-w-[7ch]">{title}</span>
           </div>
-          <div className={cn('relative z-[1] w-full md:w-[46%] px-6 md:px-10 py-8 md:py-12', reverse && 'md:ml-auto')}>{children}</div>
+          <div className={cn('relative z-[1] w-full md:w-[46%] px-6 md:px-10 py-8 md:py-12', reverse && 'md:ml-auto')}><img src="/shopflow-logo.png" alt="ShopFlow" className="w-14 h-14 rounded-2xl object-cover mx-auto mb-4" />{children}</div>
         </div>
       </div>
     </div>

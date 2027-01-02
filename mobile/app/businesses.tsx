@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useSQLiteContext } from 'expo-sqlite'
 import { Text } from 'react-native'
@@ -18,6 +18,8 @@ import { useTheme } from '@/src/theme/colors'
 import { useI18n } from '@/src/i18n/I18nProvider'
 import { translateRole } from '@/src/i18n/translations'
 import { useLoader } from '@/src/components/ShopFlowLoader'
+import { postLoginRoute } from '@/src/domain/platformAdmin'
+import { markStartup, measureStartup } from '@/src/utils/startupPerformance'
 
 export default function BusinessesScreen() {
   const { colors } = useTheme()
@@ -25,29 +27,51 @@ export default function BusinessesScreen() {
   const { showLoader, hideLoader } = useLoader()
   const database = useSQLiteContext()
   const router = useRouter()
-  const { notice } = useLocalSearchParams<{ notice?: string }>()
+  const { notice, startup } = useLocalSearchParams<{ notice?: string; startup?: string }>()
   const [businesses, setBusinesses] = useState<BusinessAccess[]>([])
   const [user, setUser] = useState<ApiUser | null>(null)
   const [loading, setLoading] = useState(true)
   const [savingStoreId, setSavingStoreId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const localization = useRef({ t, localizeError })
+  localization.current = { t, localizeError }
 
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const [currentUser, access] = await Promise.all([
-        fetchCurrentUser(database),
-        fetchBusinessAccess(database),
-      ])
+      const accessRequest = measureStartup('business-access-restore', () => fetchBusinessAccess(database)).then(
+        (access) => ({ access }) as const,
+        (reason: unknown) => ({ reason }) as const,
+      )
+      const currentUser = await measureStartup('current-user-restore', () => fetchCurrentUser(database))
+      if (postLoginRoute(currentUser) === '/platform-admin') {
+        router.replace('/platform-admin')
+        return
+      }
+      const accessResult = await accessRequest
+      if ('reason' in accessResult) throw accessResult.reason
       setUser(currentUser)
-      setBusinesses(access)
+      setBusinesses(accessResult.access)
+      markStartup('business-selection-data-ready')
     } catch (reason) {
-      setError(localizeError(reason, 'businesses.loadError'))
+      if (startup === '1') {
+        try {
+          await restoreLocalWorkspace(database)
+          const message = localization.current.t('auth.offlineNotice', {
+            message: localization.current.localizeError(reason, 'auth.signInError'),
+          })
+          router.replace({ pathname: '/login', params: { notice: message } })
+        } catch (restoreReason) {
+          setError(localization.current.localizeError(restoreReason, 'auth.localAccountError'))
+        }
+      } else {
+        setError(localization.current.localizeError(reason, 'businesses.loadError'))
+      }
     } finally {
       setLoading(false)
     }
-  }, [database, localizeError])
+  }, [database, router, startup])
 
   useFocusEffect(useCallback(() => { void load() }, [load]))
 

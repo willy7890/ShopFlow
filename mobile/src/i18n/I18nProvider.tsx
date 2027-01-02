@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react'
-import { ActivityIndicator, Text, View } from 'react-native'
+import { Text, View } from 'react-native'
 import { useSQLiteContext } from 'expo-sqlite'
 import { themeColors } from '../theme/colors'
 import { translate, translateError, type Language, type TranslationKey } from './translations'
+import { markStartup, measureStartup } from '../utils/startupPerformance'
 
 interface I18nValue {
   language: Language
@@ -16,17 +17,16 @@ const I18nContext = createContext<I18nValue | null>(null)
 export function I18nProvider({ children }: PropsWithChildren) {
   const database = useSQLiteContext()
   const [language, setLanguageState] = useState<Language>('en')
-  const [ready, setReady] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
-    database.getFirstAsync<{ setting_value: string }>(
+    void measureStartup('language-setting-read', () => database.getFirstAsync<{ setting_value: string }>(
       "SELECT setting_value FROM app_settings WHERE setting_key = 'language'",
-    ).then((setting) => {
+    )).then((setting) => {
       if (!active) return
       setLanguageState(setting?.setting_value === 'sw' ? 'sw' : 'en')
-      setReady(true)
+      markStartup('language-settings-ready')
     }).catch((reason: unknown) => {
       if (!active) return
       setLoadError(reason instanceof Error ? reason.message : 'Could not load language settings.')
@@ -59,13 +59,6 @@ export function I18nProvider({ children }: PropsWithChildren) {
     return (
       <View style={{ alignItems: 'center', backgroundColor: themeColors.light.background, flex: 1, justifyContent: 'center', padding: 24 }}>
         <Text style={{ color: themeColors.light.danger }}>Could not load language settings: {loadError}</Text>
-      </View>
-    )
-  }
-  if (!ready) {
-    return (
-      <View style={{ alignItems: 'center', backgroundColor: themeColors.light.background, flex: 1, justifyContent: 'center' }}>
-        <ActivityIndicator color={themeColors.light.accent} />
       </View>
     )
   }

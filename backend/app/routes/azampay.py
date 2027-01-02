@@ -156,8 +156,8 @@ async def azampay_callback(request: Request):
         tx_status = str(body.get("transactionstatus") or "").lower()
         if tx_status == "success":
             record["status"] = "PAID"
-            tier: LicenseTier = "FULL" if record["amount"] >= 50000 else "P1"
-            plan: PlanChoice = "FULL" if record["amount"] >= 50000 else "P1"
+            tier: LicenseTier = "FULL" if record["amount"] >= 30000 else "P1"
+            plan: PlanChoice = "FULL" if record["amount"] >= 30000 else "P1"
             key = compute_activation_key(record["deviceId"], tier)
             record["activation_key"] = key
             _record_paid_tx(ref, record["deviceId"], plan, record["amount"])
@@ -178,8 +178,8 @@ async def get_azampay_status(external_id: str):
         elapsed = time.time() - record.get("created_at", 0)
         if elapsed >= 3.5:
             record["status"] = "PAID"
-            tier: LicenseTier = "FULL" if record["amount"] >= 50000 else "P1"
-            plan: PlanChoice = "FULL" if record["amount"] >= 50000 else "P1"
+            tier: LicenseTier = "FULL" if record["amount"] >= 30000 else "P1"
+            plan: PlanChoice = "FULL" if record["amount"] >= 30000 else "P1"
             key = compute_activation_key(record["deviceId"], tier)
             record["activation_key"] = key
             try:

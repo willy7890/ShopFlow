@@ -26,7 +26,6 @@ def is_trusted_super_admin(user: User) -> bool:
     return bool(
         configured_email
         and user.is_active
-        and user.is_email_verified
         and user.is_super_admin
         and user.email.strip().casefold() == configured_email
     )
@@ -46,8 +45,6 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_
     user = db.get(User, payload["sub"])
     if not user or not user.is_active:
         raise credentials_error
-    if not user.is_email_verified:
-        raise HTTPException(status_code=403, detail="Email address is not verified. Check your inbox or request a new link.")
     password_changed_at = user.password_changed_at
     issued_at = payload.get("iat")
     if password_changed_at and issued_at is not None:

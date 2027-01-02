@@ -1,16 +1,26 @@
-import { useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis } from 'recharts'
 import { api } from '@/api'
 import { useAuth } from '@/store/auth'
 import { useT } from '@/i18n'
 import { tzs } from '@/lib/utils'
 import { Chip, Kpis, PageHeader, Panel, QueryState, Table } from '@/components/ui'
+import { markStartup } from '@/lib/startupPerformance'
+
+const DashboardChart = lazy(() => import('./DashboardChart'))
 
 export default function Dashboard() {
   const { t } = useT(); const { storeId, me } = useAuth(); const [period, setPeriod] = useState('today')
   const q = useQuery({ queryKey: ['dashboard', period, storeId], queryFn: () => api.finance.dashboard(period, storeId) })
   const quick = me?.business?.mode === 'quick'; const d = q.data
+  const markedData = useRef(false)
+  useEffect(() => { markStartup('dashboard-mounted') }, [])
+  useEffect(() => {
+    if (d && !markedData.current) {
+      markedData.current = true
+      markStartup('dashboard-data-ready')
+    }
+  }, [d])
   return (
     <>
       <PageHeader title={t('nav').dash}>
@@ -22,7 +32,7 @@ export default function Dashboard() {
         <Kpis items={[[t('k_sales'), tzs(d.sales)], [t('k_rec'), tzs(d.received)], [t('k_debt'), tzs(d.debt)], [t('k_exp'), tzs(d.expenses)], ...(quick || d.grossProfit === null ? [] : [[t('k_gp'), tzs(d.grossProfit)] as [string, string]]), [`${t('k_net')} (${t('est')})`, tzs(d.netProfit)]]} />
         <div className="grid lg:grid-cols-[3fr_2fr] gap-6">
           <div>
-            <Panel title={t('c_sales')}><div className="h-44"><ResponsiveContainer><BarChart data={d.series}><XAxis dataKey="label" tick={{ fontSize: 11 }} /><Tooltip formatter={(v: number) => tzs(v)} /><Bar dataKey="value" fill="var(--ac)" radius={[3, 3, 0, 0]} /></BarChart></ResponsiveContainer></div></Panel>
+            <Panel title={t('c_sales')}><div className="h-44"><Suspense fallback={<div className="h-full" aria-hidden="true" />}><DashboardChart series={d.series} /></Suspense></div></Panel>
             <Panel title={t('recent')}><Table head={[t('s_no'), t('x_cust'), t('x_tot'), '']}>{d.recent.map((s) => <tr key={s.no}><td className="td">{s.no}</td><td className="td">{s.customer || t('walk')}</td><td className="td">{tzs(s.total)}</td><td className="td">{s.sync && s.sync !== 'synced' ? <Chip kind="p">{t('o_pend')}</Chip> : <Chip>{t('synced')}</Chip>}</td></tr>)}</Table></Panel>
           </div>
           <div>

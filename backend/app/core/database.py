@@ -71,6 +71,32 @@ def init_db() -> None:
             connection.execute(
                 text("ALTER TABLE sale_items ADD COLUMN unit_cost NUMERIC(18, 2)")
             )
+    if "discount" not in sale_item_columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE sale_items ADD COLUMN discount NUMERIC(18, 2) NOT NULL DEFAULT 0")
+            )
+    if "businesses" in inspect(engine).get_table_names():
+        business_columns = {
+            column["name"] for column in inspect(engine).get_columns("businesses")
+        }
+        business_migrations = {
+            "address": "ALTER TABLE businesses ADD COLUMN address VARCHAR(255)",
+            "phone": "ALTER TABLE businesses ADD COLUMN phone VARCHAR(32)",
+            "email": "ALTER TABLE businesses ADD COLUMN email VARCHAR(180)",
+            "tin_vat": "ALTER TABLE businesses ADD COLUMN tin_vat VARCHAR(80)",
+            "logo_url": "ALTER TABLE businesses ADD COLUMN logo_url TEXT",
+            "receipt_paper_size": "ALTER TABLE businesses ADD COLUMN receipt_paper_size VARCHAR(10) NOT NULL DEFAULT '80mm'",
+            "receipt_footer": "ALTER TABLE businesses ADD COLUMN receipt_footer VARCHAR(255) NOT NULL DEFAULT 'Thank you for shopping with us!'",
+            "show_business_address": "ALTER TABLE businesses ADD COLUMN show_business_address BOOLEAN NOT NULL DEFAULT TRUE",
+            "show_business_phone": "ALTER TABLE businesses ADD COLUMN show_business_phone BOOLEAN NOT NULL DEFAULT TRUE",
+            "show_business_email": "ALTER TABLE businesses ADD COLUMN show_business_email BOOLEAN NOT NULL DEFAULT TRUE",
+            "show_business_tin_vat": "ALTER TABLE businesses ADD COLUMN show_business_tin_vat BOOLEAN NOT NULL DEFAULT TRUE",
+        }
+        with engine.begin() as connection:
+            for column, migration in business_migrations.items():
+                if column not in business_columns:
+                    connection.execute(text(migration))
     supplier_columns = {
         column["name"] for column in inspect(engine).get_columns("suppliers")
     }

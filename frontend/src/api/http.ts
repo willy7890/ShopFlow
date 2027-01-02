@@ -1,7 +1,8 @@
-import { http } from './client'
+import { API_BASE, http } from './client'
 import type { Api, Report } from './api'
 import type * as T from './types'
 import { useAuth } from '@/store/auth'
+import { receiptFromBackend } from '@/lib/receipt'
 
 type BackendUser = { id: string; full_name: string; email: string; phone?: string | null; is_super_admin?: boolean }
 type BackendEmployee = {
@@ -22,7 +23,16 @@ type BusinessAccess = {
   permissions: string[]
   stores: { id: string; name: string }[]
 }
-type BackendBusiness = { id: string; business_type: string; operating_mode: string }
+type BackendBusiness = {
+  id: string; business_type: string; operating_mode: string
+  address?: string | null; phone?: string | null; email?: string | null; tin_vat?: string | null; logo_url?: string | null
+  receipt_paper_size?: string; receipt_footer?: string
+  show_business_address?: boolean; show_business_phone?: boolean; show_business_email?: boolean; show_business_tin_vat?: boolean
+}
+type BackendReceiptSettings = {
+  business_name: string; address?: string | null; phone?: string | null; email?: string | null; tin_vat?: string | null; logo_url?: string | null
+  paper_size?: string; footer_message?: string; show_address?: boolean; show_phone?: boolean; show_email?: boolean; show_tin_vat?: boolean
+}
 type BackendEntitlements = {
   subscription?: { status: string; expires_at?: string | null; plan_id?: string | null } | null
   plan?: { slug: string; features: Record<string, boolean | number | string> } | null
@@ -38,10 +48,12 @@ type BackendVariant = {
 }
 type BackendStock = { variant_id: string; quantity: number | string }
 type BackendSale = {
-  sale_number: string; customer_name: string | null; total_amount: number | string; paid_amount: number | string
+  id?: string; sale_number: string; customer_name: string | null; customer_phone?: string | null
+  subtotal?: number | string; discount?: number | string
+  total_amount: number | string; paid_amount: number | string
   balance_due: number | string; created_at: string; status: string
-  items: { variant_id: string; product_name: string; variant_name: string; quantity: number | string; unit_price: number | string }[]
-  payments: { method: string; amount: number | string; status: string }[]
+  items: { variant_id: string; product_name: string; variant_name: string; quantity: number | string; unit_price: number | string; discount?: number | string; line_total?: number | string }[]
+  payments: { method: string; amount: number | string; status: string; reference?: string | null }[]
 }
 type BackendCashbookEntry = {
   id: string; store_id: string | null; entry_type: string; direction: 'in' | 'out'; amount: number | string
@@ -78,6 +90,13 @@ const p = async <R>(url: string, body?: unknown, headers?: Record<string, string
   (await http.post<R>(url, body, { headers })).data
 const u = async <R>(url: string, body?: unknown, headers?: Record<string, string>) => (await http.patch<R>(url, body, { headers })).data
 const amount = (value: number | string | null | undefined) => Number(value ?? 0)
+const requireSecureRecoveryApi = () => {
+  const base = new URL(API_BASE || window.location.origin, window.location.origin)
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)
+  if (base.protocol !== 'https:' && !local) {
+    throw new Error('Password recovery requires a secure HTTPS connection.')
+  }
+}
 const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 const categoryIds = new Map<number, string>()
 const productIds = new Map<number, string>()
@@ -179,6 +198,17 @@ async function loadMe(token: string, user: BackendUser, preferredBusinessId?: st
       currency: access.currency,
       timezone: 'Africa/Dar_es_Salaam',
       type: business.business_type,
+      address: business.address ?? undefined,
+      phone: business.phone ?? undefined,
+      email: business.email ?? undefined,
+      tinVat: business.tin_vat ?? undefined,
+      logoUrl: business.logo_url ?? undefined,
+      receiptPaperSize: business.receipt_paper_size === 'A4' ? 'A4' : '80mm',
+      receiptFooter: business.receipt_footer || undefined,
+      showAddress: business.show_business_address ?? true,
+      showPhone: business.show_business_phone ?? true,
+      showEmail: business.show_business_email ?? true,
+      showTinVat: business.show_business_tin_vat ?? true,
     },
     stores: access.stores.map(({ id, name }) => ({ id, name })),
     entitlements: mapEntitlements(entitlement),
@@ -187,6 +217,16 @@ async function loadMe(token: string, user: BackendUser, preferredBusinessId?: st
 
 async function login(email: string, password: string) {
   const result = await p<BackendSession>('/auth/login', { email, password })
+  return { token: result.access_token, refreshToken: result.refresh_token, me: await loadMe(result.access_token, result.user) }
+}
+
+async function bootstrapAdmin(input: { password: string; bootstrap_secret: string }) {
+  const { password, bootstrap_secret } = input
+  const result = await p<BackendSession>(
+    '/auth/admin/bootstrap',
+    { password },
+    { 'X-Super-Admin-Bootstrap-Secret': bootstrap_secret },
+  )
   return { token: result.access_token, refreshToken: result.refresh_token, me: await loadMe(result.access_token, result.user) }
 }
 
@@ -279,28 +319,66 @@ function mapSale(sale: BackendSale): T.Sale {
   ) as T.Method))]
   const paid = amount(sale.paid_amount)
   return {
+    id: sale.id,
     no: sale.sale_number,
     date: sale.created_at.slice(0, 10),
+    time: sale.created_at.slice(11, 19),
     type: 'pos',
     customer: sale.customer_name ?? '',
+    customerPhone: sale.customer_phone ?? undefined,
+    status: sale.status,
     total: amount(sale.total_amount),
     paid,
     due: amount(sale.balance_due),
     initialPaid: paid,
+    voided: ['voided', 'cancelled', 'void'].includes(sale.status),
+    subtotal: sale.subtotal !== undefined ? amount(sale.subtotal) : undefined,
+    discount: sale.discount !== undefined ? amount(sale.discount) : undefined,
     methods,
     items: sale.items.map((item) => ({
       name: `${item.product_name} ${item.variant_name}`.trim(),
       qty: amount(item.quantity),
       price: amount(item.unit_price),
-      discount: 0,
+      discount: amount(item.discount),
     })),
     payments: sale.payments.map((payment) => ({
       method: (payment.method === 'mobile_money' ? 'mm' : payment.method) as T.Method,
       amount: amount(payment.amount),
+      ref: payment.reference ?? undefined,
       status: payment.status === 'confirmed' ? 'confirmed' : 'pending',
     })),
   }
 }
+
+const mapReceiptSettings = (s: BackendReceiptSettings): T.ReceiptSettings => ({
+  businessName: s.business_name,
+  logoUrl: s.logo_url ?? undefined,
+  address: s.address ?? undefined,
+  phone: s.phone ?? undefined,
+  email: s.email ?? undefined,
+  tinVat: s.tin_vat ?? undefined,
+  paperSize: s.paper_size === 'A4' ? 'A4' : '80mm',
+  footerMessage: s.footer_message || 'Thank you for shopping with us!',
+  showAddress: s.show_address ?? true,
+  showPhone: s.show_phone ?? true,
+  showEmail: s.show_email ?? true,
+  showTinVat: s.show_tin_vat ?? true,
+})
+
+const receiptSettingsPayload = (s: Partial<T.ReceiptSettings>) => ({
+  ...(s.businessName !== undefined ? { business_name: s.businessName } : {}),
+  ...(s.address !== undefined ? { address: s.address || null } : {}),
+  ...(s.phone !== undefined ? { phone: s.phone || null } : {}),
+  ...(s.email !== undefined ? { email: s.email || null } : {}),
+  ...(s.tinVat !== undefined ? { tin_vat: s.tinVat || null } : {}),
+  ...(s.logoUrl !== undefined ? { logo_url: s.logoUrl || null } : {}),
+  ...(s.paperSize !== undefined ? { paper_size: s.paperSize } : {}),
+  ...(s.footerMessage !== undefined ? { footer_message: s.footerMessage } : {}),
+  ...(s.showAddress !== undefined ? { show_address: s.showAddress } : {}),
+  ...(s.showPhone !== undefined ? { show_phone: s.showPhone } : {}),
+  ...(s.showEmail !== undefined ? { show_email: s.showEmail } : {}),
+  ...(s.showTinVat !== undefined ? { show_tin_vat: s.showTinVat } : {}),
+})
 
 function dashboardRange(period: string) {
   const now = new Date()
@@ -491,6 +569,7 @@ async function pushSales(payloads: T.SalePayload[]): Promise<T.SyncResult[]> {
 export const httpApi: Api = {
   auth: {
     login,
+    bootstrapAdmin,
     register: async (data) => {
       return p('/auth/register', {
         full_name: data.name,
@@ -500,8 +579,9 @@ export const httpApi: Api = {
       })
     },
     resendVerification: async (email) => { await p('/auth/resend-verification', { email }) },
-    forgot: async (email) => { await p('/auth/password-reset/request', { email }) },
-    reset: async (token, password) => { await p('/auth/password-reset/confirm', { token, new_password: password }) },
+    requestRecovery: (data) => { requireSecureRecoveryApi(); return p('/auth/password-recovery/requests', data) },
+    recoveryStatus: (reference) => { requireSecureRecoveryApi(); return g(`/auth/password-recovery/requests/${encodeURIComponent(reference)}`) },
+    reset: async (token, password) => { requireSecureRecoveryApi(); await p('/auth/password-reset/confirm', { token, new_password: password }) },
     me: async (businessId) => {
       const { token, me } = useAuth.getState()
       if (!token || !me) throw new Error('Sign in to load your account.')
@@ -535,7 +615,32 @@ export const httpApi: Api = {
         business: { ...updatedMe.business!, mode: data.mode, timezone: data.timezone },
       }
     },
-    update: async () => { throw new Error('Business updates are not available on the backend yet.') },
+    update: async (data) => {
+      const mapped: Partial<T.ReceiptSettings> = {}
+      if (data.name !== undefined) mapped.businessName = data.name
+      if (data.address !== undefined) mapped.address = data.address
+      if (data.phone !== undefined) mapped.phone = data.phone
+      if (data.email !== undefined) mapped.email = data.email
+      if (data.tinVat !== undefined) mapped.tinVat = data.tinVat
+      if (data.logoUrl !== undefined) mapped.logoUrl = data.logoUrl
+      if (data.receiptPaperSize !== undefined) mapped.paperSize = data.receiptPaperSize
+      if (data.receiptFooter !== undefined) mapped.footerMessage = data.receiptFooter
+      if (data.showAddress !== undefined) mapped.showAddress = data.showAddress
+      if (data.showPhone !== undefined) mapped.showPhone = data.showPhone
+      if (data.showEmail !== undefined) mapped.showEmail = data.showEmail
+      if (data.showTinVat !== undefined) mapped.showTinVat = data.showTinVat
+      if (Object.keys(mapped).length) await (await http.put('/businesses/receipt-settings', receiptSettingsPayload(mapped))).data
+      const { token, me } = useAuth.getState()
+      if (!token || !me) throw new Error('Sign in to update your business.')
+      const currentUser = await g<BackendUser>('/auth/me')
+      const refreshed = await loadMe(token, currentUser, me.business?.id)
+      return {
+        ...refreshed,
+        business: refreshed.business ? { ...refreshed.business, mode: data.mode ?? refreshed.business.mode } : refreshed.business,
+      }
+    },
+    receiptSettings: async () => mapReceiptSettings(await g<BackendReceiptSettings>('/businesses/receipt-settings')),
+    saveReceiptSettings: async (s) => mapReceiptSettings((await http.put<BackendReceiptSettings>('/businesses/receipt-settings', receiptSettingsPayload(s))).data),
   },
   catalog: {
     categories: fetchCategories,
@@ -562,7 +667,44 @@ export const httpApi: Api = {
   },
   sales: {
     list: async () => (await g<BackendSale[]>('/sales')).map(mapSale),
-    create: (data) => p('/sales', data),
+    create: async (data) => {
+      const { me, storeId } = useAuth.getState()
+      const activeStore = me?.stores.some((store) => store.id === storeId) ? storeId : me?.stores[0]?.id
+      if (!activeStore) throw new Error('Create or select a store before completing a sale.')
+      const items = data.items.map((item) => {
+        const variantId = item.variantId === undefined ? undefined : variantIds.get(item.variantId)
+        if (!variantId) throw new Error(`The selected variant for ${item.name} is unavailable. Reload the product list.`)
+        return { variant_id: variantId, quantity: item.qty, unit_price: item.price, discount: item.discount || 0 }
+      })
+      const created = await p<BackendSale>('/sales', {
+        store_id: activeStore,
+        customer_name: data.customer || undefined,
+        idempotency_key: data.clientId,
+        items,
+        payments: data.payments.filter((payment) => payment.amount > 0).map((payment) => ({
+          method: payment.method === 'mm' ? 'mobile_money' : payment.method,
+          amount: payment.amount,
+        })),
+      })
+      // Fetch the saved sale so the receipt totals/status come from persisted data.
+      const saved = await g<BackendSale>(`/sales/${created.id}`).catch(() => created)
+      const sale = mapSale(saved ?? created)
+      sale.cashier = me?.user.name
+      return sale
+    },
+    receipts: async (filters = {}) => {
+      const rows = await g<Record<string, any>[]>('/sales/receipts', {
+        search: filters.search || undefined,
+        customer: filters.customer || undefined,
+        date_from: filters.dateFrom || undefined,
+        date_to: filters.dateTo || undefined,
+        payment_method: filters.paymentMethod || undefined,
+      })
+      return rows.map(receiptFromBackend)
+    },
+    receipt: async (idOrNo) => receiptFromBackend(await g<Record<string, any>>(`/sales/${idOrNo}/receipt`)),
+    recordPrint: async (idOrNo) => receiptFromBackend(await p<Record<string, any>>(`/sales/${idOrNo}/receipt/print`)),
+    reprint: async (idOrNo) => receiptFromBackend(await p<Record<string, any>>(`/sales/${idOrNo}/receipt/reprint`)),
     voidSale: async () => { throw new Error('Sale voiding is not available on the backend yet.') },
   },
   orders: {
@@ -723,6 +865,8 @@ export const httpApi: Api = {
     submitPayment: (input) => p<T.SubscriptionPayment>('/subscriptions/payments/submit', input),
   },
   platformAdmin: {
+    activationRecords: () => g<Array<{ tx_ref: string; device_code: string; customer_phone: string; plan: 'P1' | 'P2' | 'P3' | 'FULL'; tier: 'P1' | 'P2' | 'FULL'; amount_tsh: number; activation_key: string; paid_at: string }>>('/licenses/admin/pending'),
+    createActivation: (input) => p<{ approved: boolean; tx_ref: string; device_code: string; customer_phone: string; plan: string; tier: string; amount_tsh: number; activation_key: string; paid_at: string }>('/licenses/admin/create', input),
     analytics: () => g<T.PlatformAnalytics>('/subscriptions/admin/analytics'),
     businesses: (options = {}) => g<T.AdminBusiness[]>('/subscriptions/admin/businesses', {
       offset: options.offset ?? 0, limit: options.limit ?? 100, search: options.search,
@@ -784,6 +928,10 @@ export const httpApi: Api = {
     audit: (options = {}) => g<T.PlatformAudit[]>('/subscriptions/admin/audit-logs', { offset: 0, limit: 100, business_id: options.businessId }),
     globalReports: (start, end) => g<T.PlatformGlobalReport>('/subscriptions/admin/global-reports', { start_date: start, end_date: end }),
     health: () => g<{ status: string; service: string }>('/subscriptions/admin/health'),
+    recoveryRequests: (options = {}) => g<T.PlatformRecoveryRequest[]>('/subscriptions/admin/password-recovery', options),
+    approveRecovery: (id, input) => p(`/subscriptions/admin/password-recovery/${encodeURIComponent(id)}/approve`, input),
+    rejectRecovery: (id, reason) => p(`/subscriptions/admin/password-recovery/${encodeURIComponent(id)}/reject`, { reason }),
+    resendRecovery: (id) => p(`/subscriptions/admin/password-recovery/${encodeURIComponent(id)}/resend`),
     createPlan: async (input) => { await p('/subscriptions/admin/plans', input) },
     updatePlan: async (id, input) => { await u(`/subscriptions/admin/plans/${id}`, input) },
     archivePlan: async (id, reason) => { await p(`/subscriptions/admin/plans/${id}/archive`, { reason }) },

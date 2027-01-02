@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     PASSWORD_RESET_TOKEN_MINUTES: int = 30
     PASSWORD_RESET_RESEND_COOLDOWN_SECONDS: int = 60
     PASSWORD_RESET_MAX_PER_HOUR: int = 5
+    PASSWORD_RECOVERY_IP_MAX_PER_HOUR: int = 10
+    PASSWORD_RECOVERY_STATUS_MAX_PER_HOUR: int = 30
+    PASSWORD_RECOVERY_RESET_MAX_PER_HOUR: int = 10
     EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS: int = 60
     EMAIL_VERIFICATION_MAX_PER_HOUR: int = 5
     SMTP_HOST: str = ""
@@ -86,6 +89,18 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_settings(self) -> "Settings":
+        if self.PASSWORD_RESET_TOKEN_MINUTES <= 0:
+            raise ValueError("PASSWORD_RESET_TOKEN_MINUTES must be positive.")
+        if self.PASSWORD_RESET_RESEND_COOLDOWN_SECONDS < 0:
+            raise ValueError("PASSWORD_RESET_RESEND_COOLDOWN_SECONDS must not be negative.")
+        if self.PASSWORD_RESET_MAX_PER_HOUR <= 0:
+            raise ValueError("PASSWORD_RESET_MAX_PER_HOUR must be positive.")
+        if self.PASSWORD_RECOVERY_IP_MAX_PER_HOUR <= 0:
+            raise ValueError("PASSWORD_RECOVERY_IP_MAX_PER_HOUR must be positive.")
+        if self.PASSWORD_RECOVERY_STATUS_MAX_PER_HOUR <= 0:
+            raise ValueError("PASSWORD_RECOVERY_STATUS_MAX_PER_HOUR must be positive.")
+        if self.PASSWORD_RECOVERY_RESET_MAX_PER_HOUR <= 0:
+            raise ValueError("PASSWORD_RECOVERY_RESET_MAX_PER_HOUR must be positive.")
         is_production = self.RENDER or self.APP_ENV.strip().lower() in {
             "prod",
             "production",
@@ -175,6 +190,9 @@ class Settings(BaseSettings):
             and self.PASSWORD_RESET_TOKEN_MINUTES > 0
             and self.PASSWORD_RESET_RESEND_COOLDOWN_SECONDS >= 0
             and self.PASSWORD_RESET_MAX_PER_HOUR > 0
+            and self.PASSWORD_RECOVERY_IP_MAX_PER_HOUR > 0
+            and self.PASSWORD_RECOVERY_STATUS_MAX_PER_HOUR > 0
+            and self.PASSWORD_RECOVERY_RESET_MAX_PER_HOUR > 0
             and self._is_secure_public_url(self.PASSWORD_RESET_BASE_URL)
         )
 
