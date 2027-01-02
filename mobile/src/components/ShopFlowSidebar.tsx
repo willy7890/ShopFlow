@@ -42,9 +42,14 @@ import {
 } from 'react-native'
 
 import { AppIcon } from '@/src/components/AppIcon'
+import { SHOPFLOW_LOGO } from '@/src/components/ShopFlowLoader'
 import { SunMoonToggle } from '@/src/components/SunMoonToggle'
 import { useI18n } from '@/src/i18n/I18nProvider'
 import { useTheme, type ThemeColors } from '@/src/theme/colors'
+import { useEffect } from 'react'
+import { useSQLiteContext } from 'expo-sqlite'
+import { getActiveWorkspace } from '@/src/repositories/workspace'
+import { getUserNavigationLayout } from '@/src/services/licenseLocal'
 
 type NavItem = {
   key: string
@@ -110,6 +115,8 @@ type SidebarProps = {
   onSignOut?: () => void
 }
 
+const PRIMARY_NAV_KEYS = ['dashboard', 'pos', 'inventory', 'customers', 'expenses', 'reports', 'settings']
+
 export function ShopFlowSidebar({
   visible,
   isDark,
@@ -122,20 +129,42 @@ export function ShopFlowSidebar({
   const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>()
   const { colors } = useTheme()
   const { language } = useI18n()
+  const database = useSQLiteContext()
+  const [navigationKeys, setNavigationKeys] = useState<string[]>(PRIMARY_NAV_KEYS)
 
   const sw = language === 'sw'
   const [query, setQuery] = useState('')
   const styles = createStyles(colors)
 
+  useEffect(() => {
+    if (!visible) return
+    void (async () => {
+      try {
+        const workspace = await getActiveWorkspace(database)
+        if (!workspace) return
+        const layout = await getUserNavigationLayout(database, workspace.userId)
+        if (Array.isArray(layout)) {
+          const permitted = (layout as unknown[])
+            .filter((value): value is string => typeof value === 'string')
+            .filter((key) => NAV_ITEMS.some((item) => item.key === key))
+          setNavigationKeys(permitted)
+        }
+      } catch {
+        setNavigationKeys(PRIMARY_NAV_KEYS)
+      }
+    })()
+  }, [database, visible])
+
   const items = useMemo(() => {
+    const navigationItems = NAV_ITEMS.filter((item) => navigationKeys.includes(item.key))
     const search = query.trim().toLowerCase()
-    if (!search) return NAV_ITEMS
-    return NAV_ITEMS.filter(
+    if (!search) return navigationItems
+    return navigationItems.filter(
       (item) =>
         item.sw.toLowerCase().includes(search) ||
         item.en.toLowerCase().includes(search),
     )
-  }, [query])
+  }, [navigationKeys, query])
 
   const isRouteActive = (item: NavItem) => {
     if (item.key === 'dashboard') {
@@ -170,9 +199,12 @@ export function ShopFlowSidebar({
           {/* HEADER */}
           <View style={styles.headerRow}>
             <View style={styles.brandGroup}>
-              <View style={styles.logoBadge}>
-                <Text style={styles.logoText}>S</Text>
-              </View>
+              <Image
+                accessibilityLabel="ShopFlow"
+                source={SHOPFLOW_LOGO}
+                resizeMode="cover"
+                style={styles.logoImage}
+              />
               <View>
                 <Text style={styles.brandTitle}>
                   Shop<Text style={{ color: colors.accent }}>Flow</Text>
@@ -332,18 +364,10 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       gap: 10,
     },
-    logoBadge: {
+    logoImage: {
       width: 36,
       height: 36,
-      borderRadius: 18,
-      backgroundColor: colors.accent,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    logoText: {
-      color: '#FFFFFF',
-      fontSize: 20,
-      fontWeight: '900',
+      borderRadius: 11,
     },
     brandTitle: {
       color: colors.text,
