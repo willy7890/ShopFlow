@@ -10,6 +10,7 @@ import {
 import { Check, ChevronRight, Package, ShieldCheck, TrendingUp, Users } from 'lucide-react-native'
 import { FlagLanguageToggle } from '@/src/components/FlagLanguageToggle'
 import { Screen } from '@/src/components/NativeUi'
+import { SHOPFLOW_LOGO } from '@/src/components/ShopFlowLoader'
 import { SunMoonToggle } from '@/src/components/SunMoonToggle'
 import { TypewriterText } from '@/src/components/TypewriterText'
 import { useI18n } from '@/src/i18n/I18nProvider'
@@ -129,7 +130,7 @@ export default function WelcomeScreen() {
       <View style={styles.topBrand}>
         <Image
           accessibilityLabel={t('welcome.logoDescription')}
-          source={require('../assets/images/icon.png')}
+          source={SHOPFLOW_LOGO}
           resizeMode="cover"
           style={styles.topLogo}
         />
