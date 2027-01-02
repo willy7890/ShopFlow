@@ -23,20 +23,29 @@ export interface Report {
 export interface Api {
   auth: {
     login(email: string, password: string): Promise<{ token: string; refreshToken?: string; me: T.Me }>
-    register(d: { name: string; email: string; password: string }): Promise<{ full_name: string; email: string; verification_required: boolean; email_sent: boolean; delivery_configured: boolean; message: string }>
+    bootstrapAdmin(input: { password: string; bootstrap_secret: string }): Promise<{ token: string; refreshToken?: string; me: T.Me }>
+    register(d: { name: string; email: string; password: string }): Promise<{ account_id: string; full_name: string; email: string; verification_required: boolean; email_sent: boolean; delivery_configured: boolean; message: string }>
     resendVerification(email: string): Promise<void>
-    forgot(email: string): Promise<void>
+    requestRecovery(d: { account_id: string; identity: string; reason: string }): Promise<{ reference: string; message: string }>
+    recoveryStatus(reference: string): Promise<{ status: 'received' | 'approved' | 'rejected' | 'completed'; message: string }>
     reset(token: string, password: string): Promise<void>
     me(businessId?: string): Promise<T.Me>
   }
-  business: { access(): Promise<{ id: string; name: string }[]>; create(d: BusinessInput): Promise<T.Me>; update(d: Partial<T.Business>): Promise<T.Me> }
+  business: {
+    access(): Promise<{ id: string; name: string }[]>; create(d: BusinessInput): Promise<T.Me>; update(d: Partial<T.Business>): Promise<T.Me>
+    receiptSettings(): Promise<T.ReceiptSettings>; saveReceiptSettings(s: Partial<T.ReceiptSettings>): Promise<T.ReceiptSettings>
+  }
   catalog: {
     categories(): Promise<T.Category[]>; addCategory(name: string, parent: number): Promise<T.Category>; archiveCategory(id: number): Promise<void>
     products(): Promise<T.Product[]>; saveProduct(p: ProductInput): Promise<T.Product>; archiveProduct(id: number): Promise<void>
     restock(variantId: number, d: { qty: number; buy: number; sell: number }): Promise<void>
   }
   inventory: { movements(): Promise<T.Movement[]>; adjust(d: { variantId: number; qty: number; reason: string; note?: string }): Promise<void> }
-  sales: { list(): Promise<T.Sale[]>; create(p: T.SalePayload): Promise<T.Sale>; voidSale(no: string, reason: string): Promise<void> }
+  sales: {
+    list(): Promise<T.Sale[]>; create(p: T.SalePayload): Promise<T.Sale>; voidSale(no: string, reason: string): Promise<void>
+    receipts(filters?: T.ReceiptFilters): Promise<T.ReceiptData[]>; receipt(idOrNo: string): Promise<T.ReceiptData>
+    recordPrint(idOrNo: string): Promise<T.ReceiptData>; reprint(idOrNo: string): Promise<T.ReceiptData>
+  }
   orders: {
     list(options?: T.OrderListOptions): Promise<T.Order[]>
     get(id: string): Promise<T.Order>
@@ -71,6 +80,8 @@ export interface Api {
     submitPayment(input: { payment_method: 'manual' | 'mobile_money' | 'bank' | 'cash'; transaction_reference: string; paid_at: string }): Promise<T.SubscriptionPayment>
   }
   platformAdmin: {
+    activationRecords(): Promise<{ tx_ref: string; device_code: string; customer_phone: string; plan: 'P1' | 'P2' | 'P3' | 'FULL'; tier: 'P1' | 'P2' | 'FULL'; amount_tsh: number; activation_key: string; paid_at: string }[]>
+    createActivation(input: { tx_ref: string; device_code: string; customer_phone: string; plan: 'P1' | 'P2' | 'P3' | 'FULL'; amount_tsh: number }): Promise<{ approved: boolean; tx_ref: string; device_code: string; customer_phone: string; plan: string; tier: string; amount_tsh: number; activation_key: string; paid_at: string }>
     analytics(): Promise<T.PlatformAnalytics>
     businesses(options?: { search?: string; isActive?: boolean; planId?: string; subscriptionStatus?: string; registeredFrom?: string; registeredTo?: string; offset?: number; limit?: number }): Promise<T.AdminBusiness[]>
     business(id: string): Promise<T.AdminBusinessDetail>
@@ -94,6 +105,10 @@ export interface Api {
     audit(options?: { businessId?: string }): Promise<T.PlatformAudit[]>
     globalReports(start: string, end: string): Promise<T.PlatformGlobalReport>
     health(): Promise<{ status: string; service: string }>
+    recoveryRequests(options?: { status?: string; search?: string }): Promise<T.PlatformRecoveryRequest[]>
+    approveRecovery(id: string, input: { ownership_confirmed: boolean; verification_method: string; verification_notes: string }): Promise<T.PlatformRecoveryRequest>
+    rejectRecovery(id: string, reason: string): Promise<T.PlatformRecoveryRequest>
+    resendRecovery(id: string): Promise<T.PlatformRecoveryRequest>
     createPlan(input: { slug: string; name: string; description?: string; price: string; currency: string; duration_days: number; trial_days: number; is_active: boolean; features: Record<string, boolean | number | string> }): Promise<void>
     updatePlan(id: string, input: { name: string; description: string; price: string; currency: string; duration_days: number; trial_days: number; features: Record<string, boolean | number | string>; is_active: boolean }): Promise<void>
     archivePlan(id: string, reason: string): Promise<void>
