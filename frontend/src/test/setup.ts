@@ -1,3 +1,10 @@
+import { vi } from 'vitest'
+
+vi.mock('@/api', async () => {
+  const { mockApi } = await import('../api/mock')
+  return { api: mockApi }
+})
+
 class ResizeObserverMock {
   observe() {}
   unobserve() {}
