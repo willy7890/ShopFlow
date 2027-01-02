@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Index, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -39,6 +39,7 @@ class Sale(Base):
 
     items = relationship("SaleItem", back_populates="sale", cascade="all, delete-orphan")
     payments = relationship("SalePayment", back_populates="sale", cascade="all, delete-orphan")
+    receipt = relationship("Receipt", back_populates="sale", uselist=False, cascade="all, delete-orphan")
 
 
 class SaleItem(Base):
@@ -52,6 +53,7 @@ class SaleItem(Base):
     sku: Mapped[str] = mapped_column(String(80), nullable=False)
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 3), nullable=False)
     unit_price: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    discount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"), nullable=False)
     line_total: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     unit_cost: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
 
@@ -71,6 +73,30 @@ class SalePayment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     sale = relationship("Sale", back_populates="payments")
+
+
+class Receipt(Base):
+    """One receipt per completed sale. Reprints only touch this record — never stock or the sale."""
+
+    __tablename__ = "receipts"
+    __table_args__ = (
+        UniqueConstraint("business_id", "receipt_number", name="uq_receipt_business_number"),
+        UniqueConstraint("sale_id", name="uq_receipt_sale"),
+        Index("ix_receipts_business_created", "business_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True, nullable=False)
+    sale_id: Mapped[str] = mapped_column(ForeignKey("sales.id", ondelete="CASCADE"), index=True, nullable=False)
+    receipt_number: Mapped[str] = mapped_column(String(40), nullable=False)
+    generated_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    print_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    reprint_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_printed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    sale = relationship("Sale", back_populates="receipt")
 
 
 class SaleRefund(Base):
