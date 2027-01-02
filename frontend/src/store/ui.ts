@@ -1,13 +1,16 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
+import { measureStartupSync } from '@/lib/startupPerformance'
 
 const safeStorage = {
   getItem: (key: string) => {
-    try {
-      return typeof window !== 'undefined' && window.localStorage ? window.localStorage.getItem(key) : null
-    } catch {
-      return null
-    }
+    return measureStartupSync('ui-local-storage-restore', () => {
+      try {
+        return typeof window !== 'undefined' && window.localStorage ? window.localStorage.getItem(key) : null
+      } catch {
+        return null
+      }
+    })
   },
   setItem: (key: string, value: string) => {
     try {
