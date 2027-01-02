@@ -59,12 +59,12 @@ export function QueryState({ loading, error }: { loading: boolean; error?: unkno
   if (error) return <p className="text-er" role="alert">{(error as Error).message || t('a_err')}</p>
   return null
 }
-export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
   useEffect(() => { const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); if (open) addEventListener('keydown', h); return () => removeEventListener('keydown', h) }, [open, onClose])
   if (!open) return null
   return (
     <div className="fixed inset-0 z-40 bg-black/50 grid place-items-center p-4" onClick={onClose}>
-      <div role="dialog" aria-label={title} className="bg-sf rounded-xl p-5 w-[min(460px,100%)] max-h-[90vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-label={title} className={cn('bg-sf rounded-xl p-5 max-h-[90vh] overflow-auto', wide ? 'w-[min(760px,100%)]' : 'w-[min(460px,100%)]')} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center mb-3"><h3 className="font-bold text-lg mr-auto">{title}</h3><button aria-label="close" className="lnk" onClick={onClose}><X size={18} /></button></div>
         {children}
       </div>
