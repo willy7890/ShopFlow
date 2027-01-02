@@ -1,10 +1,11 @@
 import { Tabs, useRouter, useSegments, type Href } from 'expo-router'
 import { useState } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native'
 import { Home, Menu, Package, Settings, ShoppingCart, Warehouse } from 'lucide-react-native'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useSQLiteContext } from 'expo-sqlite'
 import { AppIcon } from '@/src/components/AppIcon'
+import { SHOPFLOW_LOGO } from '@/src/components/ShopFlowLoader'
 import { ShopFlowSidebar } from '@/src/components/ShopFlowSidebar'
 import { clearActiveSession } from '@/src/repositories/workspace'
 import { useTheme } from '@/src/theme/colors'
@@ -37,12 +38,18 @@ export default function TabLayout() {
         >
           <AppIcon icon={Menu} size={22} color={colors.accent} />
         </Pressable>
+        <Image
+          accessibilityLabel="ShopFlow"
+          source={SHOPFLOW_LOGO}
+          resizeMode="cover"
+          style={styles.appBarLogo}
+        />
         <Text style={[styles.appBarTitle, { color: colors.text }]}>ShopFlow</Text>
       </View>
       <Tabs
+        detachInactiveScreens
         screenOptions={{
           headerShown: false,
-          detachInactiveScreens: false,
           tabBarActiveTintColor: colors.accent,
           tabBarInactiveTintColor: colors.tab,
           tabBarStyle: {
@@ -140,6 +147,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
+  },
+  appBarLogo: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
   },
   appBarTitle: {
     fontSize: 17,
