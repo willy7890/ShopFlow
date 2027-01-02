@@ -17,7 +17,7 @@ import { AppIcon } from '@/src/components/AppIcon'
 
 import { FlagLanguageToggle } from '@/src/components/FlagLanguageToggle'
 import { Card, Screen } from '@/src/components/NativeUi'
-import { ShopFlowLoader } from '@/src/components/ShopFlowLoader'
+import { SHOPFLOW_LOGO, ShopFlowLoader } from '@/src/components/ShopFlowLoader'
 import { SunMoonToggle } from '@/src/components/SunMoonToggle'
 import { authenticateUser } from '@/src/repositories/workspace'
 import { useI18n } from '@/src/i18n/I18nProvider'
@@ -41,6 +41,7 @@ const COPY = {
     hidePassword: 'Ficha nenosiri',
     loginBtn: 'Ingia Kwenye ShopFlow',
     loggingIn: 'Inaingia...',
+    recoveryBtn: 'Umesahau akaunti ya ShopFlow mtandaoni?',
     setupBtn: 'Huna Duka Bado? Anzisha Duka Lako',
     missingFields:
       'Tafadhali jaza namba ya simu (au jina la mtumiaji) na nenosiri.',
@@ -61,6 +62,7 @@ const COPY = {
     hidePassword: 'Hide password',
     loginBtn: 'Login to ShopFlow',
     loggingIn: 'Signing in...',
+    recoveryBtn: 'Forgot your online ShopFlow account?',
     setupBtn: 'New Here? Set Up Your Shop',
     missingFields:
       'Please enter your phone number (or username) and password.',
@@ -159,7 +161,7 @@ export default function LoginScreen() {
         ]}
       >
         <Image
-          source={require('../assets/images/icon.png')}
+          source={SHOPFLOW_LOGO}
           resizeMode="cover"
           style={styles.topLogo}
         />
@@ -328,6 +330,14 @@ export default function LoginScreen() {
           </Text>
         </Pressable>
       </Card>
+
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => router.push('/forgot-password' as Href)}
+        style={({ pressed }) => [styles.recoveryLink, pressed && styles.pressed]}
+      >
+        <Text style={styles.recoveryLinkText}>{copy.recoveryBtn}</Text>
+      </Pressable>
 
       <Pressable
         accessibilityRole="button"
@@ -531,6 +541,17 @@ function createStyles(colors: ThemeColors) {
     outlineBtnText: {
       color: ORANGE,
       fontSize: 14,
+      fontWeight: '700',
+    },
+
+    recoveryLink: {
+      alignItems: 'center',
+      paddingVertical: 12,
+    },
+
+    recoveryLinkText: {
+      color: ORANGE,
+      fontSize: 13,
       fontWeight: '700',
     },
 

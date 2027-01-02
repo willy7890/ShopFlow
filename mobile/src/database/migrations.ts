@@ -560,6 +560,94 @@ CREATE UNIQUE INDEX idx_supplier_ledger_purchase
   WHERE purchase_id IS NOT NULL;
 `
 
+const PHASE_SIXTEEN_SCHEMA = `
+CREATE TABLE IF NOT EXISTS license_records (
+  id TEXT PRIMARY KEY NOT NULL,
+  license_id TEXT NOT NULL UNIQUE,
+  owner_name TEXT NOT NULL,
+  license_type TEXT NOT NULL CHECK (license_type IN ('FULL', 'INSTALLMENT')),
+  status TEXT NOT NULL,
+  activation_key TEXT NOT NULL,
+  activation_date TEXT,
+  expiry_date TEXT,
+  device_code TEXT NOT NULL,
+  max_devices INTEGER NOT NULL DEFAULT 1 CHECK (max_devices > 0),
+  issued_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS license_activations (
+  id TEXT PRIMARY KEY NOT NULL,
+  license_id TEXT NOT NULL,
+  device_code TEXT NOT NULL,
+  activated_at TEXT NOT NULL,
+  UNIQUE (license_id, device_code)
+);
+
+CREATE TABLE IF NOT EXISTS payment_records (
+  id TEXT PRIMARY KEY NOT NULL,
+  license_id TEXT,
+  installment_number INTEGER NOT NULL DEFAULT 0,
+  expected_amount_minor INTEGER NOT NULL,
+  paid_amount_minor INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'PAID', 'OVERDUE', 'FAILED')),
+  payment_date TEXT,
+  transaction_reference TEXT,
+  outstanding_minor INTEGER NOT NULL DEFAULT 0,
+  verification_source TEXT NOT NULL DEFAULT 'TRUSTED_PROVIDER',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (transaction_reference)
+);
+
+CREATE TABLE IF NOT EXISTS notification_history (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT,
+  category TEXT NOT NULL,
+  reminder_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  critical INTEGER NOT NULL DEFAULT 0 CHECK (critical IN (0, 1)),
+  dismissed_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (reminder_key)
+);
+
+CREATE TABLE IF NOT EXISTS user_dashboard_preferences (
+  user_id TEXT PRIMARY KEY NOT NULL,
+  layout_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_navigation_preferences (
+  user_id TEXT PRIMARY KEY NOT NULL,
+  layout_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notification_preferences (
+  user_id TEXT PRIMARY KEY NOT NULL,
+  license_reminders INTEGER NOT NULL DEFAULT 1,
+  payment_reminders INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+`
+
+const PHASE_SEVENTEEN_SCHEMA = `
+CREATE TABLE IF NOT EXISTS assistant_conversations (
+  id TEXT PRIMARY KEY NOT NULL,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  question TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assistant_conversations_user
+  ON assistant_conversations(user_id, created_at DESC);
+`
+
 export async function migrateDatabase(database: SQLiteDatabase): Promise<void> {
   await database.execAsync('PRAGMA foreign_keys = ON;')
 
@@ -567,7 +655,7 @@ export async function migrateDatabase(database: SQLiteDatabase): Promise<void> {
     'PRAGMA user_version',
   ) ?? { user_version: 0 }
 
-  if (currentVersion > 15) {
+  if (currentVersion > 17) {
     throw new Error(`Database version ${currentVersion} is newer than this application supports.`)
   }
 
@@ -673,6 +761,20 @@ export async function migrateDatabase(database: SQLiteDatabase): Promise<void> {
     await withDatabaseTransaction(database, async (transaction) => {
       await transaction.execAsync(PHASE_FIFTEEN_SCHEMA)
       await transaction.execAsync('PRAGMA user_version = 15;')
+    })
+  }
+
+  if (currentVersion < 16) {
+    await withDatabaseTransaction(database, async (transaction) => {
+      await transaction.execAsync(PHASE_SIXTEEN_SCHEMA)
+      await transaction.execAsync('PRAGMA user_version = 16;')
+    })
+  }
+
+  if (currentVersion < 17) {
+    await withDatabaseTransaction(database, async (transaction) => {
+      await transaction.execAsync(PHASE_SEVENTEEN_SCHEMA)
+      await transaction.execAsync('PRAGMA user_version = 17;')
     })
   }
 }

@@ -3,8 +3,8 @@
 @tailwind utilities;
 
 :root{--bg:#faf9f7;--bg-rgb:250 249 247;--sf:#fff;--tx:#10282c;--tx-rgb:16 40 44;--mu:#5b7478;--mu-rgb:91 116 120;--bd:#dde6e8;--bd-rgb:221 230 232;--ac:#0f8a98;--ac-rgb:15 138 152;--ac2:#0b6b77;--ac2-rgb:11 107 119;--on:#fff;--er:#b42318;--er-rgb:180 35 24;--ok:#1a7f4b;--ok-rgb:26 127 75;color-scheme:light}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1417;--bg-rgb:12 20 23;--sf:#121e22;--sf-rgb:18 30 34;--tx:#eef6f7;--tx-rgb:238 246 247;--mu:#9fb7bb;--mu-rgb:159 183 187;--bd:#2a4a52;--bd-rgb:42 74 82;--ac:#2fc4d3;--ac-rgb:47 196 211;--ac2:#5ad8e4;--ac2-rgb:90 216 228;--on:#03161a;--on-rgb:3 22 26;--er:#ff8a80;--er-rgb:255 138 128;--ok:#5fd394;--ok-rgb:95 211 148;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#0c1417;--bg-rgb:12 20 23;--sf:#121e22;--sf-rgb:18 30 34;--tx:#eef6f7;--tx-rgb:238 246 247;--mu:#9fb7bb;--mu-rgb:159 183 187;--bd:#2a4a52;--bd-rgb:42 74 82;--ac:#2fc4d3;--ac-rgb:47 196 211;--ac2:#5ad8e4;--ac2-rgb:90 216 228;--on:#03161a;--on-rgb:3 22 26;--er:#ff8a80;--er-rgb:255 138 128;--ok:#5fd394;--ok-rgb:95 211 148;color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171a1d;--bg-rgb:23 26 29;--sf:#23272b;--sf-rgb:35 39 43;--tx:#f2f4f7;--tx-rgb:242 244 247;--mu:#adb4be;--mu-rgb:173 180 190;--bd:#3d444b;--bd-rgb:61 68 75;--ac:#ff6a00;--ac-rgb:255 106 0;--ac2:#e05d00;--ac2-rgb:224 93 0;--on:#fff;--on-rgb:255 255 255;--er:#ff9a90;--er-rgb:255 154 144;--ok:#6ce9a6;--ok-rgb:108 233 166;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#171a1d;--bg-rgb:23 26 29;--sf:#23272b;--sf-rgb:35 39 43;--tx:#f2f4f7;--tx-rgb:242 244 247;--mu:#adb4be;--mu-rgb:173 180 190;--bd:#3d444b;--bd-rgb:61 68 75;--ac:#ff6a00;--ac-rgb:255 106 0;--ac2:#e05d00;--ac2-rgb:224 93 0;--on:#fff;--on-rgb:255 255 255;--er:#ff9a90;--er-rgb:255 154 144;--ok:#6ce9a6;--ok-rgb:108 233 166;color-scheme:dark}
 
 html,body,#root{min-height:100%}
 body{@apply bg-bg text-tx font-sans antialiased;padding-top:env(safe-area-inset-top,0px)}
@@ -19,4 +19,10 @@ body{@apply bg-bg text-tx font-sans antialiased;padding-top:env(safe-area-inset-
   .chip-e{@apply bg-er/15 text-er}
   .th{@apply text-left text-xs font-semibold text-mu px-3 py-2 border-b border-bd whitespace-nowrap}
   .td{@apply px-3 py-2 border-b border-bd text-sm align-top}
+}
+@media print{
+  body{background:#fff !important}
+  body *{visibility:hidden}
+  #receipt-print-area,#receipt-print-area *{visibility:visible}
+  #receipt-print-area{position:absolute;left:0;top:0;width:100% !important;max-width:none !important;box-shadow:none !important;margin:0 !important}
 }

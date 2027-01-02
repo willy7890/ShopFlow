@@ -16,6 +16,7 @@ import { useTheme, type ThemeColors } from '@/src/theme/colors'
 import { useI18n } from '@/src/i18n/I18nProvider'
 import { useLoader } from '@/src/components/ShopFlowLoader'
 import { Package, Plus, ReceiptText, Search, TrendingUp, Warehouse } from 'lucide-react-native'
+import { getUserDashboardLayout } from '@/src/services/licenseLocal'
 
 type FilterChip = 'all' | 'products' | 'cashbook'
 
@@ -40,6 +41,10 @@ export default function DashboardScreen() {
 
   const [activeChip, setActiveChip] = useState<FilterChip>('all')
   const [searchQuery, setSearchQuery] = useState('')
+  const [visibleWidgets, setVisibleWidgets] = useState<string[]>([
+    'total_sales', 'total_expenses', 'available_stock', 'recent_transactions',
+    'top_selling', 'customer_overview', 'profit_summary', 'sales_performance',
+  ])
 
   const sw = language === 'sw'
 
@@ -50,6 +55,12 @@ export default function DashboardScreen() {
         "SELECT setting_value FROM app_settings WHERE setting_key = 'active_context'",
       )
       setWorkspace(current)
+      if (current) {
+        const layout = await getUserDashboardLayout(database, current.userId)
+        if (Array.isArray(layout)) {
+          setVisibleWidgets((layout as unknown[]).filter((value): value is string => typeof value === 'string'))
+        }
+      }
       setOnlineContext(context?.setting_value === 'online')
       const currentPermissions = current?.role === 'owner'
         ? []
@@ -160,6 +171,7 @@ export default function DashboardScreen() {
   const stockWorth = metrics?.netCash ?? salesTotal
   const summaryCards = [
     {
+      id: 'total_sales',
       title: sw ? 'Mauzo ya Leo' : "Today's Sales",
       value: formatTzs(salesTotal, language),
       detail: isLive
@@ -168,18 +180,21 @@ export default function DashboardScreen() {
       icon: ReceiptText,
     },
     {
+      id: 'profit_summary',
       title: sw ? 'Faida ya Leo' : "Today's Profit",
       value: formatTzs(profitTotal, language),
       detail: sw ? 'Makadirio ya faida' : 'Net margin estimate',
       icon: TrendingUp,
     },
     {
+      id: 'available_stock',
       title: sw ? 'Jumla ya Bidhaa' : 'Total Products',
       value: formatNumber(stockCount, language),
       detail: sw ? 'Bidhaa zilizosajiliwa' : 'Registered catalog items',
       icon: Package,
     },
     {
+      id: 'sales_performance',
       title: sw ? 'Thamani ya Stoo' : 'Stock Value',
       value: formatTzs(stockWorth, language),
       detail: sw ? 'Thamani yote ya stoo' : 'Total inventory worth',
@@ -262,7 +277,14 @@ export default function DashboardScreen() {
 
       {/* 4. SUMMARY CARDS (2x2 GRID) */}
       <View style={styles.gridContainer}>
-        {[summaryCards.slice(0, 2), summaryCards.slice(2, 4)].map((row, rowIndex) => (
+        {(() => {
+          const visibleCards = summaryCards.filter((card) => visibleWidgets.includes(card.id))
+          const rows: (typeof visibleCards)[] = []
+          for (let index = 0; index < visibleCards.length; index += 2) {
+            rows.push(visibleCards.slice(index, index + 2))
+          }
+          return rows
+        })().map((row, rowIndex) => (
           <View key={rowIndex} style={styles.gridRow}>
             {row.map((card) => {
               const Icon = card.icon

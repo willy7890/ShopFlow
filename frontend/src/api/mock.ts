@@ -6,6 +6,7 @@
 import type { Api, CustomerRow, SupplierRow, Report, ProductInput } from './api'
 import type * as T from './types'
 import { daysAgo, sleep, today } from '@/lib/utils'
+import { buildReceipt, settingsFromBusiness } from '@/lib/receipt'
 import { translate } from '@/i18n'
 
 const PERMS: Record<T.Role, string[]> = (() => {
@@ -48,8 +49,9 @@ let moves: T.Movement[] = [
 ]
 const it = (variantId: number, nm: string, qty: number, price: number): T.SaleItem => ({ variantId, name: nm, qty, price, discount: 0 })
 const mk = (no: string, date: string, type: 'pos' | 'quick', customer: string, items: T.SaleItem[], paid: number, methods: T.Method[]): T.Sale => {
-  const total = items.reduce((a, l) => a + l.price * l.qty, 0)
-  return { no, date, type, customer, total, paid, initialPaid: paid, due: total - paid, methods, items, payments: paid > 0 ? [{ method: methods[0], amount: paid, status: 'confirmed' }] : [] }
+  const total = items.reduce((a, l) => a + l.price * l.qty - Math.min(l.discount || 0, l.price * l.qty), 0)
+  const subtotal = items.reduce((a, l) => a + l.price * l.qty, 0)
+  return { id: no, no, date, type, customer, total, paid, initialPaid: paid, due: total - paid, subtotal, discount: subtotal - total, methods, items, payments: paid > 0 ? [{ method: methods[0], amount: paid, status: 'confirmed' }] : [] }
 }
 let sales: T.Sale[] = [
   mk('INV-0148', '2026-11-08', 'pos', '', [it(21, 'Sukari 1kg', 2, 3500), it(31, 'Mafuta ya alizeti 1L', 1, 5500), it(12, 'Pepsi 500ml', 6, 1000)], 18500, ['cash']),
@@ -73,6 +75,17 @@ let employees: T.Employee[] = [
   { id: 'e2', name: 'Juma Salim', email: 'juma@example.com', role: 'storemgr', stores: ['s1', 's2'], permissions: ['manage_products', 'manage_inventory', 'manage_sales', 'manage_orders', 'view_reports', 'view_dashboard'], status: 'active' },
 ]
 const seenClient = new Map<string, T.Sale>()   // idempotency for offline retries
+let receiptOverrides: Partial<T.ReceiptSettings> = {}
+const printCounts = new Map<string, number>()
+const reprintCounts = new Map<string, number>()
+const currentReceiptSettings = (): T.ReceiptSettings => settingsFromBusiness(business, receiptOverrides)
+const toReceipt = (s: T.Sale): T.ReceiptData => {
+  const r = buildReceipt(s, currentReceiptSettings(), name)
+  r.printCount = printCounts.get(s.no) ?? 0
+  r.reprintCount = reprintCounts.get(s.no) ?? 0
+  return r
+}
+const findSale = (idOrNo: string) => sales.find((s) => s.id === idOrNo || s.no === idOrNo)
 let sn = 148, pn = 31, rn = 0, an = 7
 
 const flat = () => prods.filter((p) => !p.archived).flatMap((p) => p.variants.map((x) => ({ p, x, name: `${p.name} ${x.label}`.trim() })))
@@ -99,7 +112,9 @@ function applySale(p: T.SalePayload): T.Sale {
   const date = today()
   if (p.type === 'pos') for (const l of p.items) { const r = l.variantId ? lookup(l.variantId) : undefined; if (r) { r.x.stock -= l.qty; moves.unshift({ date, product: r.name, type: 'sale', qty: -l.qty, ref: no, user: name, store: 's1' }) } }
   const sale: T.Sale = {
+    id: no,
     no, date, type: p.type, customer: p.customer, total, paid: total - credit, initialPaid: total - credit, due: credit,
+    subtotal: p.items.reduce((a, l) => a + l.price * l.qty, 0), discount: p.items.reduce((a, l) => a + Math.min(l.discount || 0, l.price * l.qty), 0), cashier: name,
     methods: [...new Set(p.payments.filter((x) => x.amount > 0).map((x) => x.method))], items: p.items, description: p.description,
     payments: p.payments.filter((x) => x.amount > 0).map((x) => ({ method: x.method, amount: x.amount, status: x.method === 'credit' ? 'credit' : 'confirmed', ref: x.method === 'mm' ? 'MM' + Math.floor(Math.random() * 9e7 + 1e7) : x.method === 'bank' ? 'BK' + Math.floor(Math.random() * 9e7 + 1e7) : undefined })),
   }
@@ -145,14 +160,36 @@ export const mockApi: Api = {
       role = r ?? 'owner'; userEmail = email; business = business ?? { id: 'b1', name: 'Duka Langu', mode: 'pos', currency: 'TZS', timezone: 'Africa/Dar_es_Salaam' }
       return { token: 'mock-token', me: me() }
     },
-    async register(d) { await lat(); return { full_name: d.name, email: d.email, verification_required: true, email_sent: true, delivery_configured: true, message: 'Verification email sent.' } },
+    async bootstrapAdmin() { await lat(); const session = me(); return { token: 'mock-admin-token', refreshToken: 'mock-admin-refresh', me: { ...session, user: { ...session.user, isSuperAdmin: true } } } },
+    async register(d) { await lat(); return { account_id: '00000000-0000-4000-8000-000000000001', full_name: d.name, email: d.email, verification_required: false, email_sent: false, delivery_configured: false, message: 'Your account is ready. You can sign in now.' } },
     async resendVerification() { await lat() },
-    async forgot() { await lat() }, async reset() { await lat() }, async me() { await lat(); return me() },
+    async requestRecovery() { await lat(); return { reference: 'REC-MOCK-0001', message: 'Recovery request recorded in the development mock.' } },
+    async recoveryStatus() { await lat(); return { status: 'received', message: 'Recovery status is not available in the development mock.' } },
+    async reset() { await lat() }, async me() { await lat(); return me() },
   },
   business: {
     async access() { await lat(); return business ? [{ id: business.id, name: business.name }] : [] },
     async create(d) { await lat(); business = { id: 'b1', name: d.name, mode: d.mode, currency: d.currency, timezone: d.timezone, type: d.type, phone: d.phone, address: d.address, region: d.region }; stores[0].name = d.storeName; plan = d.mode === 'quick' ? 'book' : 'pro'; return me() },
     async update(d) { await lat(); if (business) business = { ...business, ...d }; if (d.mode) plan = d.mode === 'quick' ? 'book' : 'pro'; return me() },
+    async receiptSettings() { await lat(); return currentReceiptSettings() },
+    async saveReceiptSettings(s) {
+      await lat(); receiptOverrides = { ...receiptOverrides, ...s }
+      if (business) {
+        if (s.businessName) business.name = s.businessName
+        if (s.address !== undefined) business.address = s.address || undefined
+        if (s.phone !== undefined) business.phone = s.phone || undefined
+        if (s.email !== undefined) business.email = s.email || undefined
+        if (s.tinVat !== undefined) business.tinVat = s.tinVat || undefined
+        if (s.logoUrl !== undefined) business.logoUrl = s.logoUrl || undefined
+        if (s.paperSize) business.receiptPaperSize = s.paperSize
+        if (s.footerMessage !== undefined) business.receiptFooter = s.footerMessage
+        if (s.showAddress !== undefined) business.showAddress = s.showAddress
+        if (s.showPhone !== undefined) business.showPhone = s.showPhone
+        if (s.showEmail !== undefined) business.showEmail = s.showEmail
+        if (s.showTinVat !== undefined) business.showTinVat = s.showTinVat
+      }
+      return currentReceiptSettings()
+    },
   },
   catalog: {
     async categories() { await lat(); return cats.filter((c) => !c.archived) },
@@ -203,6 +240,22 @@ export const mockApi: Api = {
       await lat(); const s = sales.find((x) => x.no === no); if (!s || s.voided) fail('INVALID'); if (!reason.trim()) fail('REASON_REQUIRED')
       s!.voided = true; s!.voidDate = today()
       s!.items.forEach((l) => { const r = l.variantId ? lookup(l.variantId) : undefined; if (r && s!.type === 'pos') { r.x.stock += l.qty; moves.unshift({ date: today(), product: r.name, type: 'return', qty: l.qty, ref: no, user: name, store: 's1' }) } })
+    },
+    async receipts(filters = {}) {
+      await lat()
+      const search = filters.search?.trim().toLowerCase(), customer = filters.customer?.trim().toLowerCase()
+      return sales.filter((s) => !s.voided)
+        .filter((s) => (!search || s.no.toLowerCase().includes(search) || (s.customer || '').toLowerCase().includes(search)))
+        .filter((s) => (!customer || (s.customer || '').toLowerCase().includes(customer)))
+        .filter((s) => (!filters.dateFrom || s.date >= filters.dateFrom) && (!filters.dateTo || s.date <= filters.dateTo))
+        .filter((s) => (!filters.paymentMethod || s.methods.includes(filters.paymentMethod as T.Method) || s.payments.some((p) => p.method === filters.paymentMethod)))
+        .map(toReceipt)
+    },
+    async receipt(idOrNo) { await lat(); const s = findSale(idOrNo); if (!s || s.voided) fail('Receipt not found'); return toReceipt(s!) },
+    async recordPrint(idOrNo) { await lat(); const s = findSale(idOrNo); if (!s || s.voided) fail('Receipt not found'); printCounts.set(s!.no, (printCounts.get(s!.no) ?? 0) + 1); return toReceipt(s!) },
+    async reprint(idOrNo) {
+      await lat(); const s = findSale(idOrNo); if (!s || s.voided) fail('Receipt not found')
+      printCounts.set(s!.no, (printCounts.get(s!.no) ?? 0) + 1); reprintCounts.set(s!.no, (reprintCounts.get(s!.no) ?? 0) + 1); return toReceipt(s!)
     },
   },
   orders: {
@@ -340,6 +393,8 @@ export const mockApi: Api = {
     async submitPayment() { await lat(); throw new Error('Manual payments are not configured in the test mock.') },
   },
   platformAdmin: {
+    async activationRecords() { await lat(); return [] },
+    async createActivation(input) { await lat(); return { approved: true, tx_ref: input.tx_ref, device_code: input.device_code, customer_phone: input.customer_phone, plan: input.plan, tier: input.plan === 'FULL' || input.plan === 'P3' ? 'FULL' : input.plan, amount_tsh: input.amount_tsh, activation_key: 'TEST-TEST-TEST-TEST', paid_at: new Date().toISOString() } },
     async analytics() { await lat(); return { business_count: 0, active_business_count: 0, user_count: 0, store_count: 0, employee_count: 0, product_count: 0, transaction_count: 0, active_subscription_count: 0, pending_subscription_count: 0, confirmed_subscription_revenue: null, currency: null, currency_totals: [], business_growth: [] } },
     async businesses() { await lat(); return [] },
     async business() { await lat(); return { id: '', name: '', business_type: '', currency: 'TZS', is_active: false, subscription: null, created_at: '', owner_user_id: null, owner_name: null, owner_email: null, store_count: 0, user_count: 0, employee_count: 0, product_count: 0, sales_count: 0 } },
@@ -363,6 +418,10 @@ export const mockApi: Api = {
     async audit() { await lat(); return [] },
     async globalReports() { await lat(); return { start_date: null, end_date: null, business_count: 0, active_business_count: 0, suspended_business_count: 0, user_count: 0, store_count: 0, product_count: 0, transaction_count: 0, currency_totals: [] } },
     async health() { await lat(); return { status: 'ok', service: 'mock' } },
+    async recoveryRequests() { await lat(); return [] },
+    async approveRecovery() { throw new Error('Password recovery administration requires the live backend.') },
+    async rejectRecovery() { throw new Error('Password recovery administration requires the live backend.') },
+    async resendRecovery() { throw new Error('Password recovery administration requires the live backend.') },
     async createPlan() { await lat() },
     async updatePlan() { await lat() },
     async archivePlan() { await lat() },

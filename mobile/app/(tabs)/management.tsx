@@ -32,6 +32,14 @@ import { Check } from 'lucide-react-native'
 import { useTheme, type ThemeColors } from '@/src/theme/colors'
 import { useI18n } from '@/src/i18n/I18nProvider'
 import { translateRole, type TranslationKey } from '@/src/i18n/translations'
+import {
+  getUserDashboardLayout,
+  getUserNavigationLayout,
+  saveUserDashboardLayout,
+  saveUserNavigationLayout,
+  getLicenseRecord,
+  listPaymentRecords,
+} from '@/src/services/licenseLocal'
 
 const PERMISSIONS: Permission[] = [
   'manage_business', 'manage_stores', 'manage_employees', 'manage_products',
@@ -70,6 +78,13 @@ export default function ManagementScreen() {
   const [saving, setSaving] = useState(false)
   const [backupBusy, setBackupBusy] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [dashboardWidgets, setDashboardWidgets] = useState<string[]>([
+    'total_sales', 'total_expenses', 'available_stock', 'recent_transactions',
+    'top_selling', 'customer_overview', 'profit_summary', 'sales_performance',
+  ])
+  const [navigationKeys, setNavigationKeys] = useState<string[]>([
+    'dashboard', 'pos', 'inventory', 'customers', 'expenses', 'reports', 'settings',
+  ])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -91,6 +106,16 @@ export default function ManagementScreen() {
     ])
     setStores(availableStores)
     setPreferences(currentPreferences)
+    const [dashboardLayout, navigationLayout] = await Promise.all([
+      getUserDashboardLayout(database, current.userId),
+      getUserNavigationLayout(database, current.userId),
+    ])
+    if (Array.isArray(dashboardLayout)) {
+      setDashboardWidgets((dashboardLayout as unknown[]).filter((value): value is string => typeof value === 'string'))
+    }
+    if (Array.isArray(navigationLayout)) {
+      setNavigationKeys((navigationLayout as unknown[]).filter((value): value is string => typeof value === 'string'))
+    }
     setBusinessName(current.businessName)
     setEmployeeStoreIds([current.storeId])
     const userPermissions = current.role === 'owner'
@@ -267,6 +292,28 @@ export default function ManagementScreen() {
     } catch (reason) {
       setError(localizeError(reason, 'management.saveError'))
     }
+  }
+
+  const toggleDashboardWidget = (widget: string) => {
+    if (!workspace) return
+    const next = dashboardWidgets.includes(widget)
+      ? dashboardWidgets.filter((value) => value !== widget)
+      : [...dashboardWidgets, widget]
+    setDashboardWidgets(next)
+    void saveUserDashboardLayout(database, workspace.userId, next).catch((reason) => {
+      setError(localizeError(reason, 'management.saveError'))
+    })
+  }
+
+  const toggleNavigationItem = (key: string) => {
+    if (!workspace) return
+    const next = navigationKeys.includes(key)
+      ? navigationKeys.filter((value) => value !== key)
+      : [...navigationKeys, key]
+    setNavigationKeys(next)
+    void saveUserNavigationLayout(database, workspace.userId, next).catch((reason) => {
+      setError(localizeError(reason, 'management.saveError'))
+    })
   }
 
   const exportBackup = async () => {
@@ -524,6 +571,70 @@ export default function ManagementScreen() {
         </>
         ) : <Text style={styles.muted}>{t('management.noEmployeePermission')}</Text>}
       </Card>
+
+      {allowedPermissions.includes('manage_settings') || workspace.role === 'owner' ? (
+        <>
+          <Card>
+            <Text style={styles.sectionTitle}>Customize Dashboard</Text>
+            <Text style={styles.muted}>Choose the dashboard widgets visible for this user.</Text>
+            <View style={styles.chipRow}>
+              {[
+                ['total_sales', 'Total Sales'], ['total_expenses', 'Total Expenses'],
+                ['available_stock', 'Available Stock'], ['recent_transactions', 'Recent Transactions'],
+                ['top_selling', 'Top Selling Products'], ['customer_overview', 'Customer Overview'],
+                ['profit_summary', 'Profit Summary'], ['sales_performance', 'Sales Performance'],
+              ].map(([key, label]) => (
+                <Chip
+                  key={key}
+                  label={label}
+                  selected={dashboardWidgets.includes(key)}
+                  onPress={() => toggleDashboardWidget(key)}
+                />
+              ))}
+            </View>
+            <Button
+              label="Restore default dashboard"
+              secondary
+              onPress={() => {
+                const defaults = [
+                  'total_sales', 'total_expenses', 'available_stock', 'recent_transactions',
+                  'top_selling', 'customer_overview', 'profit_summary', 'sales_performance',
+                ]
+                setDashboardWidgets(defaults)
+                void saveUserDashboardLayout(database, workspace.userId, defaults)
+              }}
+            />
+          </Card>
+
+          <Card>
+            <Text style={styles.sectionTitle}>Customize Navigation</Text>
+            <Text style={styles.muted}>Hide permitted modules without changing role permissions.</Text>
+            <View style={styles.chipRow}>
+              {[
+                ['dashboard', 'Dashboard'], ['pos', 'Sales'], ['inventory', 'Stock & Inventory'],
+                ['customers', 'Customers'], ['expenses', 'Expenses'], ['reports', 'Reports'],
+                ['settings', 'Settings'],
+              ].map(([key, label]) => (
+                <Chip
+                  key={key}
+                  label={label}
+                  selected={navigationKeys.includes(key)}
+                  onPress={() => toggleNavigationItem(key)}
+                />
+              ))}
+            </View>
+            <Button
+              label="Restore default navigation"
+              secondary
+              onPress={() => {
+                const defaults = ['dashboard', 'pos', 'inventory', 'customers', 'expenses', 'reports', 'settings']
+                setNavigationKeys(defaults)
+                void saveUserNavigationLayout(database, workspace.userId, defaults)
+              }}
+            />
+          </Card>
+        </>
+      ) : null}
 
       {preferences ? (
         <Card>
