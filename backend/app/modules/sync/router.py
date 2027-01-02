@@ -112,6 +112,7 @@ def _normalize_sync_item(item: dict[str, Any]) -> dict[str, Any]:
         normalized_line = {
             "variant_id": str(variant_id),
             "quantity": str(qty),
+            "discount": str(line.get("discount", "0")),
         }
         if unit_price is not None:
             normalized_line["unit_price"] = str(unit_price)
@@ -520,6 +521,7 @@ def push_sync_items(
                             "variant_id": line["variant_id"],
                             "quantity": _safe_decimal(line["quantity"]),
                             "unit_price": _safe_decimal(line["unit_price"]) if line.get("unit_price") is not None else None,
+                            "discount": _safe_decimal(line.get("discount", "0")),
                         }
                         for line in normalized["items"]
                     ],
