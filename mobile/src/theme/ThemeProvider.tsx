@@ -1,24 +1,24 @@
 import { useEffect, useState, type PropsWithChildren } from 'react'
-import { ActivityIndicator, Text, View } from 'react-native'
+import { Text, View } from 'react-native'
 import { useSQLiteContext } from 'expo-sqlite'
 import { ThemeContext, themeColors, type ThemeContextValue } from './colors'
 import { useI18n } from '../i18n/I18nProvider'
+import { markStartup, measureStartup } from '../utils/startupPerformance'
 
 export function ThemeProvider({ children }: PropsWithChildren) {
   const database = useSQLiteContext()
   const { t } = useI18n()
   const [mode, setMode] = useState<ThemeContextValue['mode']>('light')
-  const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
-    database.getFirstAsync<{ setting_value: string }>(
+    void measureStartup('theme-setting-read', () => database.getFirstAsync<{ setting_value: string }>(
       `SELECT setting_value FROM app_settings WHERE setting_key = 'theme'`,
-    ).then((setting) => {
+    )).then((setting) => {
       if (active) {
         setMode(setting?.setting_value === 'dark' ? 'dark' : 'light')
-        setReady(true)
+        markStartup('theme-settings-ready')
       }
     }).catch((reason: unknown) => {
       if (active) {
@@ -35,14 +35,6 @@ export function ThemeProvider({ children }: PropsWithChildren) {
       </View>
     )
   }
-  if (!ready) {
-    return (
-      <View style={{ alignItems: 'center', backgroundColor: themeColors.light.background, flex: 1, justifyContent: 'center' }}>
-        <ActivityIndicator color={themeColors.light.accent} />
-      </View>
-    )
-  }
-
   const toggleMode = async () => {
     const nextMode = mode === 'dark' ? 'light' : 'dark'
     await database.runAsync(
