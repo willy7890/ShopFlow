@@ -122,7 +122,7 @@ def test_plan_metadata_migration_upgrades_existing_rows_without_currency_changes
             assert row.currency == "KES"
             assert row.price == 1500
             assert row.trial_days == 0
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "2a71cc9e4b10"
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "8f62a7c19d4e"
             assert "archived_at" in {column["name"] for column in inspect(connection).get_columns("subscription_plans")}
             assert "last_login_at" in {column["name"] for column in inspect(connection).get_columns("users")}
             assert "subscription_payments" in inspect(connection).get_table_names()
