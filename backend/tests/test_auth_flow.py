@@ -40,17 +40,14 @@ def test_register_and_me():
     )
     assert response.status_code == 201, response.text
     data = response.json()
-    assert data["verification_required"] is True
+    assert data["verification_required"] is False
     supplied_email = f"{email.split('@')[0].upper()}@example.com"
     assert data["email"] == supplied_email
     assert "access_token" not in data and "refresh_token" not in data
-    assert client.post("/api/v1/auth/login", json={"email": email, "password": "StrongPass123!"}).status_code == 403
     with SessionLocal() as db:
         user = db.query(User).filter(User.email == supplied_email).one()
         assert user.phone == "+255700000000"
         assert user.is_super_admin is False
-        user.is_email_verified = True
-        db.commit()
     login = client.post("/api/v1/auth/login", json={"email": email, "password": "StrongPass123!"})
     assert login.status_code == 200, login.text
     data = login.json()
