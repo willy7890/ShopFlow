@@ -1,14 +1,17 @@
 import { lazy, Suspense } from 'react'
 import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import AppShell from '@/components/AppShell'
-import { Login, Register, Forgot, Reset } from '@/features/auth/AuthPages'
-import Onboarding from '@/features/auth/Onboarding'
 import { Skeleton } from '@/components/ui'
 
 const L = (f: () => Promise<{ default: React.ComponentType }>) => { const C = lazy(f); return <Suspense fallback={<Skeleton h={240} />}><C /></Suspense> }
+const login = L(() => import('@/features/auth/AuthPages').then((m) => ({ default: m.Login })))
+const register = L(() => import('@/features/auth/AuthPages').then((m) => ({ default: m.Register })))
+const forgot = L(() => import('@/features/auth/AuthPages').then((m) => ({ default: m.Forgot })))
+const reset = L(() => import('@/features/auth/AuthPages').then((m) => ({ default: m.Reset })))
+const onboarding = L(() => import('@/features/auth/Onboarding'))
 const router = createBrowserRouter([
-  { path: '/login', element: <Login /> }, { path: '/register', element: <Register /> }, { path: '/forgot', element: <Forgot /> }, { path: '/reset', element: <Reset /> },
-  { path: '/onboarding', element: <Onboarding /> },
+  { path: '/login', element: login }, { path: '/register', element: register }, { path: '/forgot', element: forgot }, { path: '/reset', element: reset },
+  { path: '/onboarding', element: onboarding },
   {
     path: '/', element: <AppShell />, errorElement: <p className="p-6 text-er">Something went wrong. Please reload.</p>,
     children: [
