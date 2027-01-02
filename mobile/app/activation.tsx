@@ -37,6 +37,15 @@ const ORANGE = '#FF6A00'
 const ORANGE_SOFT = '#FFF1E6'
 const SUPPORT_PHONE = '255750394671'
 
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      setTimeout(() => reject(new Error('Device code load timed out')), ms)
+    }),
+  ])
+}
+
 type PlanChoice = 'P1' | 'P2' | 'P3' | 'FULL'
 type ModeTab = 'MOBILE_MONEY' | 'MANUAL_KEY'
 
@@ -180,6 +189,8 @@ export default function ActivationScreen() {
   const [activeTab, setActiveTab] = useState<ModeTab>('MOBILE_MONEY')
   const [deviceCode, setDeviceCode] = useState('')
   const [deviceReady, setDeviceReady] = useState(false)
+  const [deviceLoadFailed, setDeviceLoadFailed] = useState(false)
+  const [deviceRetry, setDeviceRetry] = useState(0)
   const [deviceApproved, setDeviceApproved] = useState(false)
 
   const [pendingSetup, setPendingSetup] = useState<PendingWorkspaceSetup | null>(null)
@@ -222,17 +233,26 @@ export default function ActivationScreen() {
       }
 
       let status: LicenseStatus | null = null
+      // Load the Device Code on its own first: a license-status failure (or
+      // a slow load) must never leave the code stuck on "Loading…".
       try {
-        const [code, nextStatus] = await Promise.all([
-          getDeviceCode(),
-          getLicenseStatus(),
-        ])
-        status = nextStatus
-
+        const code = await withTimeout(getDeviceCode(), 8000)
         if (!mounted) return
 
         setDeviceCode(code)
         setDeviceReady(true)
+        setDeviceLoadFailed(false)
+      } catch (reason) {
+        console.warn('Could not load device code:', reason)
+        if (mounted) setDeviceLoadFailed(true)
+      }
+
+      try {
+        const nextStatus = await getLicenseStatus()
+        status = nextStatus
+
+        if (!mounted) return
+
         setDeviceApproved(nextStatus.approved)
 
         if (status.clockTampered) {
@@ -256,14 +276,9 @@ export default function ActivationScreen() {
               : 'Installment 2 ended. Pay Installment 3 (TSH 12,000) to unlock permanently.',
           )
         }
-      } catch {
-        if (mounted) {
-          setError(
-            sw
-              ? 'Imeshindwa kusoma taarifa za leseni ya kifaa.'
-              : 'Could not load device license information.',
-          )
-        }
+      } catch (reason) {
+        // Keep the already-loaded Device Code on screen; only log this.
+        console.warn('Could not load license status:', reason)
       }
 
       if (entry && mounted) {
@@ -306,7 +321,7 @@ export default function ActivationScreen() {
       mounted = false
       hideLoader()
     }
-  }, [sw])
+  }, [sw, deviceRetry])
 
   const cleanRef = txRef.replace(/\s+/g, '').trim().toUpperCase()
   const plan = PLANS[selectedPlan]
@@ -473,6 +488,29 @@ export default function ActivationScreen() {
     }
   }
 
+  const handleRetryDeviceCode = () => {
+    setDeviceLoadFailed(false)
+    setError(null)
+    setDeviceRetry((attempt) => attempt + 1)
+  }
+
+  const handleCopyDeviceCode = async () => {
+    if (!deviceCode) return
+    if (await copyRequestMessage(deviceCode)) {
+      setNotice(
+        sw
+          ? 'Device Code imenakiliwa.'
+          : 'Device Code copied.',
+      )
+    } else {
+      setNotice(
+        sw
+          ? 'Imeshindwa kunakili. Soma au andika kodi iliyo hapo juu.'
+          : 'Could not copy. Read or write down the code above.',
+      )
+    }
+  }
+
   const handleActivate = async () => {
     if (!inputKey.trim()) {
       setError(
@@ -610,6 +648,61 @@ export default function ActivationScreen() {
           {sw ? 'Washa' : 'Activate'}{' '}
           <Text style={styles.accent}>ShopFlow</Text>
         </Text>
+
+        {/* Device Code is always visible, on both tabs and before any
+            WhatsApp/SMS tap, so it can be read, written down or sent from
+            another phone on devices without WhatsApp or a messaging app. */}
+        <View style={styles.deviceCard}>
+          <Text style={styles.deviceCodeLabel}>
+            {sw ? 'Kodi ya Kifaa (Device Code)' : 'Device Code'}
+          </Text>
+          <Text
+            selectable
+            accessibilityLabel={`Device Code: ${deviceCode || (deviceLoadFailed ? (sw ? 'imeshindwa kupakia' : 'could not load') : (sw ? 'inapakiwa' : 'loading'))}`}
+            style={[
+              styles.deviceCodeText,
+              deviceLoadFailed && !deviceCode ? styles.deviceCodeErrorText : null,
+            ]}
+          >
+            {deviceCode || (deviceLoadFailed
+              ? (sw ? 'Imeshindwa kupakia' : 'Could not load')
+              : (sw ? 'Inapakiwa…' : 'Loading…'))}
+          </Text>
+          {deviceLoadFailed && !deviceCode ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={handleRetryDeviceCode}
+              style={({ pressed }) => [
+                styles.channelBtn,
+                styles.copyDeviceBtn,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.channelBtnText}>
+                {sw ? 'Jaribu Tena Kupakia Device Code' : 'Retry Loading Device Code'}
+              </Text>
+            </Pressable>
+          ) : null}
+          <Text selectable style={styles.deviceHint}>
+            {sw
+              ? `Ionyeshe au uitume kwa msimamizi kwenye +${SUPPORT_PHONE}. Unaweza kuisoma, kuiandika au kuituma kutoka simu nyingine, hata bila WhatsApp/SMS kwenye simu hii. Mtumie pia Namba ya Muamala.`
+              : `Show it or send it to support on +${SUPPORT_PHONE}. You can read it, write it down or send it from another phone, even without WhatsApp/SMS on this device. Include your Payment Reference too.`}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            disabled={!deviceCode}
+            onPress={() => void handleCopyDeviceCode()}
+            style={({ pressed }) => [
+              styles.channelBtn,
+              styles.copyDeviceBtn,
+              (pressed || !deviceCode) && styles.pressed,
+            ]}
+          >
+            <Text style={styles.channelBtnText}>
+              {sw ? 'Nakili Device Code' : 'Copy Device Code'}
+            </Text>
+          </Pressable>
+        </View>
 
         {notice ? (
           <Text style={styles.notice}>{notice}</Text>
@@ -913,6 +1006,46 @@ function createStyles(colors: ThemeColors) {
     },
     accent: {
       color: ORANGE,
+    },
+    deviceCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1.5,
+      borderColor: ORANGE,
+      borderRadius: 16,
+      paddingVertical: 14,
+      paddingHorizontal: 12,
+      marginBottom: 12,
+    },
+    deviceCodeLabel: {
+      color: ORANGE,
+      fontSize: 12,
+      fontWeight: '800',
+      letterSpacing: 1,
+      textAlign: 'center',
+      textTransform: 'uppercase',
+    },
+    deviceCodeText: {
+      color: colors.text,
+      fontSize: 24,
+      fontWeight: '900',
+      letterSpacing: 2,
+      textAlign: 'center',
+      marginTop: 6,
+    },
+    deviceCodeErrorText: {
+      color: colors.danger,
+      fontSize: 16,
+      letterSpacing: 0,
+    },
+    deviceHint: {
+      color: colors.muted,
+      fontSize: 12,
+      lineHeight: 17,
+      textAlign: 'center',
+      marginTop: 8,
+    },
+    copyDeviceBtn: {
+      marginTop: 10,
     },
     notice: {
       color: ORANGE,

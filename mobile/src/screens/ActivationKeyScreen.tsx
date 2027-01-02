@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
+  ArrowLeft,
   CircleAlert,
   CircleCheck,
   CircleX,
@@ -123,6 +124,7 @@ const COPY = {
     timeoutBody:
       'Kama tayari umeweka PIN kwenye simu yako, bonyeza Angalia Tena ili kuhakiki hali ya muamala.',
     checkAgainBtn: 'Angalia Tena',
+    backBtn: 'Rudi Nyuma — Badili Namba ya Simu',
     retryBtn: 'Jaribu Malipo Mapya',
     refLabel: 'Kumbukumbu',
     selectedNetwork: 'Mtandao uliochaguliwa',
@@ -155,6 +157,7 @@ const COPY = {
     timeoutBody:
       'If you already entered your PIN, tap Check Again to refresh the transaction status.',
     checkAgainBtn: 'Check Again',
+    backBtn: 'Go Back — Change Phone Number',
     retryBtn: 'Start Another Payment',
     refLabel: 'Reference',
     selectedNetwork: 'Selected network',
@@ -209,8 +212,10 @@ export default function ActivationKeyScreen({
   const [provider, setProvider] =
     useState<MnoProvider>('Mpesa');
 
+  // Start empty: a pre-filled number can easily be mistaken for the
+  // customer's own number and send the PIN prompt to the wrong phone.
   const [phone, setPhone] =
-    useState<string>('0750394671');
+    useState<string>('');
 
   const [formError, setFormError] =
     useState<string>('');
@@ -936,6 +941,40 @@ export default function ActivationKeyScreen({
 
             )}
 
+            {/* BACK — stop waiting and go back to correct the phone
+                number (wrong number, wrong network, changed mind). */}
+
+            {(busy ||
+              status === 'TIMEOUT') && (
+
+              <Pressable
+                accessibilityRole="button"
+                onPress={resetFlow}
+                style={({ pressed }) => [
+                  styles.secondaryBtn,
+                  {
+                    backgroundColor: palette.innerBg,
+                    borderColor: palette.border,
+                    opacity: pressed ? 0.75 : 1,
+                  },
+                ]}
+              >
+
+                <ArrowLeft size={18} color={palette.text} strokeWidth={2} />
+
+                <Text
+                  style={[
+                    styles.secondaryBtnText,
+                    { color: palette.text },
+                  ]}
+                >
+                  {t.backBtn}
+                </Text>
+
+              </Pressable>
+
+            )}
+
             {/* RESET */}
 
             {(status === 'FAILED' ||
@@ -1179,8 +1218,10 @@ const styles = StyleSheet.create({
     minHeight: 46,
     borderRadius: 12,
     borderWidth: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 9,
     paddingHorizontal: 12,
   },
 

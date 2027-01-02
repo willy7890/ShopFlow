@@ -1,6 +1,7 @@
 import * as Application from 'expo-application'
 import * as Crypto from 'expo-crypto'
 import * as SecureStore from 'expo-secure-store'
+import { Platform } from 'react-native'
 import { ed25519 } from '@noble/curves/ed25519.js'
 
 export type LicenseTier = 'P1' | 'P2' | 'FULL'
@@ -44,6 +45,49 @@ type StoredLicense = {
 const DEVICE_ID_KEY = 'shopflow_unique_device_id_v1'
 const LICENSE_STATE_KEY = 'shopflow_license_state_v3'
 const DAY_MS = 24 * 60 * 60 * 1000
+
+// Platform-aware license storage, mirroring services/api.ts. SecureStore has
+// no web implementation (ExpoSecureStore.getValueWithKeyAsync is not a
+// function in the browser), so web uses localStorage with an in-memory
+// fallback if browser storage is unavailable.
+const webFallbackStore = new Map<string, string>()
+
+async function storageGetItem(key: string): Promise<string | null> {
+  if (Platform.OS === 'web') {
+    try {
+      return globalThis.localStorage.getItem(key) ?? webFallbackStore.get(key) ?? null
+    } catch {
+      return webFallbackStore.get(key) ?? null
+    }
+  }
+  return SecureStore.getItemAsync(key)
+}
+
+async function storageSetItem(key: string, value: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    webFallbackStore.set(key, value)
+    try {
+      globalThis.localStorage.setItem(key, value)
+    } catch {
+      // The in-memory copy above remains as the fallback.
+    }
+    return
+  }
+  await SecureStore.setItemAsync(key, value)
+}
+
+async function storageDeleteItem(key: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    webFallbackStore.delete(key)
+    try {
+      globalThis.localStorage.removeItem(key)
+    } catch {
+      // Nothing else to clean up.
+    }
+    return
+  }
+  await SecureStore.deleteItemAsync(key)
+}
 
 // Public verification key only. The Ed25519 private issuer key is deliberately outside this application.
 const PUBLIC_KEY_BASE64 = 'vmWTINdDhWcc5mUuDz1t234rJyjJgzHdjWsrtsypBtM='
@@ -102,17 +146,67 @@ async function stablePlatformDeviceSeed(): Promise<string | null> {
   return null
 }
 
+function fallbackHex(value: string): string {
+  // Deterministic cyrb53 hex, used only when no SHA-256 implementation is
+  // available (some web runtimes); enough to derive a stable device code.
+  const cyrb53 = (str: string, seed = 0) => {
+    let h1 = 0xdeadbeef ^ seed
+    let h2 = 0x41c6ce57 ^ seed
+    for (let i = 0; i < str.length; i += 1) {
+      const ch = str.charCodeAt(i)
+      h1 = Math.imul(h1 ^ ch, 2654435761)
+      h2 = Math.imul(h2 ^ ch, 1597334677)
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+    return 4294967296 * (2097151 & h2) + (h1 >>> 0)
+  }
+  const part = (seed: number) => cyrb53(value, seed).toString(16).padStart(14, '0')
+  return part(0x9e3779b9) + part(0x85ebca6b)
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  try {
+    return await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value)
+  } catch {
+    try {
+      const subtle = globalThis.crypto?.subtle
+      if (subtle) {
+        const digest = await subtle.digest('SHA-256', new TextEncoder().encode(value))
+        return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+      }
+    } catch {
+      // Fall through to the deterministic fallback below.
+    }
+    return fallbackHex(value)
+  }
+}
+
+function randomSeedId(): string {
+  try {
+    return Crypto.randomUUID()
+  } catch {
+    // Fall through to the platform fallbacks below.
+  }
+  try {
+    return globalThis.crypto?.randomUUID() ?? ''
+  } catch {
+    // Fall through to the last-resort seed below.
+  }
+  return `web-${Date.now()}-${Math.floor(Math.random() * Number.MAX_SAFE_INTEGER).toString(36)}`
+}
+
 async function loadDeviceCode(): Promise<string> {
   // An already stored seed wins so installs activated before the stable
   // platform seed existed keep their existing device code (and key).
-  let rawId = await SecureStore.getItemAsync(DEVICE_ID_KEY)
+  let rawId = await storageGetItem(DEVICE_ID_KEY)
   if (!rawId) {
-    rawId = (await stablePlatformDeviceSeed()) ?? Crypto.randomUUID()
+    rawId = (await stablePlatformDeviceSeed()) ?? randomSeedId()
     // Persistence is best-effort: the platform seed yields the same code
     // even when the write fails, and a random seed still works this launch.
-    await SecureStore.setItemAsync(DEVICE_ID_KEY, rawId).catch(() => undefined)
+    await storageSetItem(DEVICE_ID_KEY, rawId).catch(() => undefined)
   }
-  const hash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, rawId)
+  const hash = await sha256Hex(rawId)
   return `SF-${hash.slice(0, 4)}-${hash.slice(4, 8)}-${hash.slice(8, 12)}`.toUpperCase()
 }
 
@@ -146,7 +240,7 @@ function verifySignedLicense(inputKey: string): SignedLicensePayload | null {
 }
 
 async function readState(): Promise<StoredLicense | null> {
-  const raw = await SecureStore.getItemAsync(LICENSE_STATE_KEY)
+  const raw = await storageGetItem(LICENSE_STATE_KEY)
   if (!raw) return null
   try {
     const state = JSON.parse(raw) as StoredLicense
@@ -197,11 +291,13 @@ export async function getLicenseStatus(): Promise<LicenseStatus> {
     }
   }
 
-  await SecureStore.setItemAsync(LICENSE_STATE_KEY, JSON.stringify({
+  // Best-effort like the device-seed write above: a failed write must not
+  // throw and take down callers that only wanted the license status.
+  await storageSetItem(LICENSE_STATE_KEY, JSON.stringify({
     ...state,
     lastSeenMs: Math.max(state.lastSeenMs, now),
     lastSeenWallMs: now,
-  }))
+  })).catch(() => undefined)
 
   const expiresAtMs = state.payload.expires_at ? Date.parse(state.payload.expires_at) : null
   if (expiresAtMs !== null && (!Number.isFinite(expiresAtMs) || expiresAtMs <= now)) {
@@ -283,12 +379,12 @@ export async function activateDevice(inputKey: string): Promise<LicenseTier | nu
     lastSeenMs: now,
     lastSeenWallMs: now,
   }
-  await SecureStore.setItemAsync(LICENSE_STATE_KEY, JSON.stringify(state))
+  await storageSetItem(LICENSE_STATE_KEY, JSON.stringify(state))
   return payload.tier
 }
 
 export async function revokeDeviceLicense(): Promise<void> {
-  await SecureStore.deleteItemAsync(LICENSE_STATE_KEY)
+  await storageDeleteItem(LICENSE_STATE_KEY)
 }
 
 export function encodeLicensePayload(payload: SignedLicensePayload, signature: Uint8Array): string {
