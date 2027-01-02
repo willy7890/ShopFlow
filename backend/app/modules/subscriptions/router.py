@@ -12,6 +12,18 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_business_membership, get_current_user, is_trusted_super_admin, require_roles
 from app.modules.auth.models import User
+from app.modules.auth.recovery import (
+    approve_recovery_request,
+    get_recovery_request,
+    list_recovery_requests,
+    reject_recovery_request,
+    resend_recovery_link,
+)
+from app.modules.auth.schemas import (
+    PasswordRecoveryAdminOut,
+    PasswordRecoveryApproval,
+    PasswordRecoveryRejection,
+)
 from app.modules.catalog.models import Product
 from app.modules.businesses.models import Business, Membership, Store
 from app.modules.customers.models import Customer
@@ -1580,6 +1592,87 @@ def platform_global_reports(
         transaction_count=transaction_count,
         currency_totals=currency_totals,
     )
+
+
+@router.get(
+    "/admin/password-recovery",
+    response_model=list[PasswordRecoveryAdminOut],
+)
+def list_platform_password_recovery(
+    status: Literal["pending", "approved", "rejected", "completed"] | None = None,
+    search: str | None = Query(default=None, max_length=255),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    _admin: User = Depends(_require_super_admin),
+    db: Session = Depends(get_db),
+):
+    return list_recovery_requests(
+        db,
+        status=status,
+        search=search,
+        offset=offset,
+        limit=limit,
+    )
+
+
+@router.get(
+    "/admin/password-recovery/{request_id}",
+    response_model=PasswordRecoveryAdminOut,
+)
+def get_platform_password_recovery(
+    request_id: str,
+    _admin: User = Depends(_require_super_admin),
+    db: Session = Depends(get_db),
+):
+    return get_recovery_request(db, request_id)
+
+
+@router.post(
+    "/admin/password-recovery/{request_id}/approve",
+    response_model=PasswordRecoveryAdminOut,
+)
+def approve_platform_password_recovery(
+    request_id: str,
+    payload: PasswordRecoveryApproval,
+    admin: User = Depends(_require_super_admin),
+    db: Session = Depends(get_db),
+):
+    return approve_recovery_request(
+        db,
+        request_id=request_id,
+        admin=admin,
+        approval=payload,
+    )
+
+
+@router.post(
+    "/admin/password-recovery/{request_id}/reject",
+    response_model=PasswordRecoveryAdminOut,
+)
+def reject_platform_password_recovery(
+    request_id: str,
+    payload: PasswordRecoveryRejection,
+    admin: User = Depends(_require_super_admin),
+    db: Session = Depends(get_db),
+):
+    return reject_recovery_request(
+        db,
+        request_id=request_id,
+        admin=admin,
+        reason=payload.reason,
+    )
+
+
+@router.post(
+    "/admin/password-recovery/{request_id}/resend",
+    response_model=PasswordRecoveryAdminOut,
+)
+def resend_platform_password_recovery(
+    request_id: str,
+    admin: User = Depends(_require_super_admin),
+    db: Session = Depends(get_db),
+):
+    return resend_recovery_link(db, request_id=request_id, admin=admin)
 
 
 @router.get("/admin/health")
