@@ -18,7 +18,7 @@ import { AppIcon } from '@/src/components/AppIcon'
 
 import { FlagLanguageToggle } from '@/src/components/FlagLanguageToggle'
 import { Card, Field, Screen } from '@/src/components/NativeUi'
-import { ShopFlowLoader } from '@/src/components/ShopFlowLoader'
+import { SHOPFLOW_LOGO, ShopFlowLoader } from '@/src/components/ShopFlowLoader'
 import { SunMoonToggle } from '@/src/components/SunMoonToggle'
 import { workspaceInput } from '@/src/domain/validation'
 import { createWorkspace } from '@/src/repositories/workspace'
@@ -217,7 +217,7 @@ export default function SetupScreen() {
         ]}
       >
         <Image
-          source={require('../assets/images/icon.png')}
+          source={SHOPFLOW_LOGO}
           resizeMode="cover"
           style={styles.topLogo}
         />
