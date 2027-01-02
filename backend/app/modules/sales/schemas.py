@@ -9,6 +9,7 @@ class SaleLineCreate(BaseModel):
     variant_id: str
     quantity: Decimal = Field(gt=0)
     unit_price: Decimal | None = None
+    discount: Decimal = Field(default=Decimal("0"), ge=0)
 
 
 class SalePaymentCreate(BaseModel):
@@ -51,6 +52,7 @@ class SaleItemOut(BaseModel):
     sku: str
     quantity: Decimal
     unit_price: Decimal
+    discount: Decimal = Decimal("0")
     line_total: Decimal
     model_config = ConfigDict(from_attributes=True)
 
