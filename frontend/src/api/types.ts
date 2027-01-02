@@ -2,7 +2,13 @@ export type Role = 'owner' | 'manager' | 'storemgr' | 'cashier' | 'accountant' |
 export type Method = 'cash' | 'mm' | 'bank' | 'credit'
 export type SyncState = 'pending' | 'synced' | 'failed' | 'conflict'
 export interface User { id: string; name: string; email: string; role: Role; permissions: string[]; businessPermissions?: string[]; isSuperAdmin: boolean }
-export interface Business { id: string; name: string; mode: 'pos' | 'quick'; currency: string; timezone: string; type?: string; phone?: string; address?: string; region?: string }
+export type PaperSize = '80mm' | 'A4'
+export interface ReceiptSettings {
+  businessName: string; logoUrl?: string; address?: string; phone?: string; email?: string; tinVat?: string
+  paperSize: PaperSize; footerMessage: string
+  showAddress: boolean; showPhone: boolean; showEmail: boolean; showTinVat: boolean
+}
+export interface Business { id: string; name: string; mode: 'pos' | 'quick'; currency: string; timezone: string; type?: string; phone?: string; address?: string; region?: string; email?: string; tinVat?: string; logoUrl?: string; receiptPaperSize?: PaperSize; receiptFooter?: string; showAddress?: boolean; showPhone?: boolean; showEmail?: boolean; showTinVat?: boolean }
 export interface Store { id: string; name: string }
 export interface Entitlements { plan: 'pro' | 'book'; status: string; renew: string; features: Record<string, boolean>; limits: { stores: number; employees: number } }
 export interface Me { user: User; business: Business | null; stores: Store[]; entitlements: Entitlements }
@@ -14,9 +20,18 @@ export interface Person { id: string; name: string; phone: string }
 export interface Payment { method: Method; amount: number; ref?: string; status: 'confirmed' | 'pending' | 'failed' | 'credit' }
 export interface SaleItem { variantId?: number; name: string; qty: number; price: number; discount: number }
 export interface Sale {
-  no: string; date: string; type: 'pos' | 'quick'; customer: string; total: number; paid: number; due: number; initialPaid: number
+  id?: string; no: string; date: string; time?: string; type: 'pos' | 'quick'; customer: string; customerPhone?: string; cashier?: string; status?: string
+  total: number; paid: number; due: number; initialPaid: number; subtotal?: number; discount?: number; tax?: number
   methods: Method[]; items: SaleItem[]; payments: Payment[]; voided?: boolean; voidDate?: string; sync?: SyncState; description?: string
 }
+export interface ReceiptItem { name: string; qty: number; price: number; discount: number }
+export interface ReceiptData {
+  receiptNumber: string; saleId?: string; receiptId?: string; date: string; time?: string; cashier?: string
+  customer: string; customerPhone?: string; status: string; paymentMethods: string[]; payments: Payment[]
+  items: ReceiptItem[]; subtotal: number; discount: number; tax: number; total: number; paid: number; due: number; change: number
+  currency: string; sync?: SyncState; printCount: number; reprintCount: number; business: ReceiptSettings
+}
+export interface ReceiptFilters { search?: string; customer?: string; dateFrom?: string; dateTo?: string; paymentMethod?: string }
 export interface SalePayload { clientId: string; type: 'pos' | 'quick'; customer: string; items: SaleItem[]; payments: { method: Method; amount: number }[]; description?: string }
 export type OrderStatus = 'draft' | 'confirmed' | 'preparing' | 'ready' | 'fulfilled' | 'converted' | 'cancelled'
 export interface OrderItem { id: string; order_id: string; variant_id: string; product_name: string; variant_name: string; sku: string; quantity: string; unit_price: string; line_total: string }
@@ -47,6 +62,14 @@ export interface PlatformStockMovement { id: string; store_id: string; store_nam
 export interface PlatformSupplierPayment { id: string; supplier_id: string; supplier_name: string; amount: string; method: string; reference: string | null; note: string | null; status: string; created_at: string }
 export interface PlatformBusinessReport { sales: { total_sales: string; total_refunds: string; net_sales: string; total_transactions: number }; profit: { gross_revenue: string; cost_of_goods_sold: string; gross_profit: string; net_profit: string }; expenses: string; expense_categories: { category: string; amount: string }[]; transactions: PlatformReportSale[]; cashbook: PlatformCashbookEntry[]; cashbook_balance: { total_in: string; total_out: string; net_balance: string }; inventory: { total_variants: number; total_stock_value: string; total_retail_value: string; low_stock_items: { product_name: string; quantity: string }[]; best_selling_products: { product_name: string; quantity_sold: string }[]; slow_moving_products: { product_name: string; quantity_sold?: string; quantity_in_stock?: string }[] }; stock_movements: PlatformStockMovement[]; debtors: { customer_count: number; total_outstanding: string; customers: { customer_id?: string; name: string; outstanding_balance: string }[] }; suppliers: { supplier_count: number; total_payables: string; suppliers: { supplier_id?: string; name: string; payable_balance: string }[] }; supplier_payments: PlatformSupplierPayment[]; store_performance: { store_id: string; store_name: string; sales_total: string; expense_total: string; net_cash: string; transaction_count: number }[] }
 export interface PlatformAudit { id: string; business_id: string | null; user_id: string | null; event_type: string; details: Record<string, unknown>; created_at: string }
+export interface PlatformRecoveryRequest {
+  id: string; account_id: string; customer_name: string | null; email: string | null; phone: string | null
+  identity_type: 'email' | 'phone'; reason: string; status: 'pending' | 'approved' | 'rejected' | 'completed'
+  delivery_status: 'not_sent' | 'pending' | 'sent' | 'failed'; verification_method: string | null; verification_notes: string | null
+  approved_by_user_id: string | null; approved_at: string | null; rejected_by_user_id: string | null; rejected_at: string | null
+  rejection_reason: string | null; reset_expires_at: string | null; completed_at: string | null; submitted_at: string
+  audit_history: { id: string; actor_user_id: string | null; action: string; details: Record<string, string | number | boolean | null>; created_at: string }[]
+}
 export interface SubscriptionPayment { id: string; business_id: string; business_name: string; subscription_id: string; plan_id: string | null; plan_name: string | null; amount: string; currency: string; payment_method: string; transaction_reference: string | null; paid_at: string; status: 'pending' | 'confirmed' | 'failed' | 'refunded'; confirmation_user_id: string | null; confirmed_at: string | null; confirmation_details: string | null; refund_amount: string | null; refunded_at: string | null; refund_details: string | null; created_at: string }
 export interface RevenuePeriod { period: string; currency: string; confirmed_amount: string; refunded_amount: string }
 export interface RevenueByPlan { plan_id: string | null; plan_name: string; currency: string; confirmed_amount: string }
