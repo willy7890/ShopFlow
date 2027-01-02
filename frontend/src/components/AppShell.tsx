@@ -8,6 +8,7 @@ import { useUi } from '@/store/ui'
 import { useT } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useOffline, useSync } from '@/offline/sync'
+import { markStartup, measureStartup } from '@/lib/startupPerformance'
 import { Toast } from './ui'
 
 interface Item { id: string; path: string; icon: LucideIcon; perm: string; feature?: string; inventoryOnly?: boolean; superAdminOnly?: boolean }
@@ -57,10 +58,11 @@ export default function AppShell() {
   const offline = useOffline()
   const pending = useSync((s) => s.items.filter((i) => i.state !== 'synced').length)
   const syncing = useSync((s) => s.syncing)
+  useEffect(() => { markStartup('app-shell-mounted') }, [])
   useEffect(() => {
     let active = true
     if (token) {
-      void api.auth.me().then((profile) => {
+      void measureStartup('auth-profile-restore', () => api.auth.me()).then((profile) => {
         if (active) {
           setMe(profile)
           setProfileError('')
@@ -74,7 +76,7 @@ export default function AppShell() {
   useEffect(() => {
     let active = true
     if (token && isSuperAdmin) {
-      void api.business.access().then((items) => { if (active) setAdminBusinesses(items) })
+      void measureStartup('admin-business-access-restore', () => api.business.access()).then((items) => { if (active) setAdminBusinesses(items) })
         .catch((reason: unknown) => { if (active) setProfileError(reason instanceof Error ? reason.message : String(reason)) })
     }
     return () => { active = false }
@@ -94,7 +96,7 @@ export default function AppShell() {
   return (
     <div className={cn('grid min-h-screen', ui.collapsed ? 'md:grid-cols-[68px_1fr]' : 'md:grid-cols-[232px_1fr]')}>
       <nav aria-label="Menu" className={cn('bg-sf border-r border-bd p-2.5 flex flex-col gap-0.5 md:sticky md:top-0 md:h-screen overflow-auto z-20', 'fixed inset-y-0 left-0 w-64 md:static md:w-auto transition-transform', ui.menuOpen ? 'translate-x-0 shadow-[0_0_0_100vmax_rgba(0,0,0,.45)]' : '-translate-x-full md:translate-x-0')}>
-        <div className="flex items-center gap-2 px-2 py-2 mb-2 font-extrabold text-lg"><span className="w-8 h-8 rounded-lg bg-ac text-on grid place-items-center">S</span>{!ui.collapsed && 'ShopFlow'}</div>
+        <div className="flex items-center gap-2 px-2 py-2 mb-2 font-extrabold text-lg"><img src="/shopflow-logo.png" alt="" className="w-8 h-8 rounded-lg object-cover" />{!ui.collapsed && 'ShopFlow'}</div>
         {nav.map((n) => (
           <NavLink key={n.id} to={n.path} end={n.path === '/'} onClick={() => ui.setMenu(false)}
             className={({ isActive }) => cn('flex items-center gap-3 px-2.5 min-h-[40px] rounded-lg text-sm font-semibold', isActive ? 'bg-ac/15 text-tx' : 'text-mu hover:text-tx')}>
