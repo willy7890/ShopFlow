@@ -69,7 +69,7 @@ Set `APP_ENV=production`, `DATABASE_URL` to the Render PostgreSQL **internal** c
 
 ### Super Admin bootstrap
 
-Set `SUPER_ADMIN_EMAIL` to the one designated platform administrator email and set `SUPER_ADMIN_BOOTSTRAP_SECRET` to a separate high-entropy secret in the backend environment. Never put the bootstrap secret in the mobile app or source control. Public registration never assigns the platform role. To activate it, the account must exist, be active, have a verified email, authenticate normally, and call `POST /api/v1/subscriptions/admin/bootstrap` with its bearer token and `X-Super-Admin-Bootstrap-Secret`. The operation is idempotent, refuses a second Super Admin, and records the assignment in the platform audit log.
+Set `SUPER_ADMIN_EMAIL` to the one designated platform administrator email and `SUPER_ADMIN_BOOTSTRAP_SECRET` to a separate high-entropy secret in the backend `.env` file. Never put the bootstrap secret in the mobile app or source control. Public registration never assigns the platform role. If email delivery is unavailable, use the login page's **System administrator?** option with the configured email, account password, and bootstrap secret. This calls `POST /api/v1/auth/admin/bootstrap`, which verifies the secret and password, activates only the configured account, marks its email verified, returns a session, and records the assignment in the platform audit log. The operation refuses a second Super Admin. Once email is verified, the existing `POST /api/v1/subscriptions/admin/bootstrap` flow is also available with its bearer token and bootstrap-secret header.
 
 If bootstrap reports an existing Super Admin but the configured, verified account is not one, inspect the `users.is_super_admin` identities and platform audit log. Migration `9d62b6f24ac1` adds the single-Super-Admin database invariant and never grants or transfers the role. It stops before adding the index if multiple flagged accounts exist. Resolve that case through the authenticated, audited primary-account recovery flow, then deploy the schema migration. Afterward, confirm `/api/v1/auth/me` and platform admin endpoints using a normal session for the intended account.
 
@@ -79,7 +79,25 @@ Set `EMAIL_VERIFICATION_BASE_URL` to the publicly reachable `/api/v1/auth/verify
 
 If SMTP or the verification URL is not configured, registration succeeds but returns `email_sent: false`; no token or fake link is issued. Once configured, use the app's **Resend verification email** action for an existing unverified account. Verify provider delivery before deploying by registering a test address and confirming that the delivered link reaches the configured HTTPS endpoint and that reusing it is rejected.
 
-Password reset uses the same SMTP sender and hashed, single-use token storage. Set `PASSWORD_RESET_BASE_URL` to the public `/api/v1/auth/password-reset` page and tune `PASSWORD_RESET_TOKEN_MINUTES`, `PASSWORD_RESET_RESEND_COOLDOWN_SECONDS`, and `PASSWORD_RESET_MAX_PER_HOUR` as needed. For local development, run Mailpit or another SMTP capture service on the host and port in `.env`; the example uses `127.0.0.1:1025` and sends no real email unless you replace those settings.
+### Administrator-approved password recovery
+
+Recovery applies only to remote ShopFlow accounts registered through the backend; native shop operator credentials and SQLite business data remain local and cannot be remotely reset. Offline sales, inventory, customers, expenses, and receipts do not use these endpoints or synchronize as part of recovery. The native login screen links to a separate online-account recovery form and explains this distinction.
+
+Customers submit `POST /api/v1/auth/password-recovery/requests` with `account_id`, a registered email or phone in `identity`, and a `reason`. The response includes a random tracking reference; check it with `GET /api/v1/auth/password-recovery/requests/{reference}`. Responses do not confirm whether an account exists, and references are stored only as hashes. A phone is an identity-check method only: ShopFlow has no SMS delivery provider, so approved reset links go only to the account's verified email.
+
+An authenticated, active, verified configured Super Admin manages requests in the web Platform Admin section or through:
+
+- `GET /api/v1/subscriptions/admin/password-recovery` (optional `status`, `search`, `offset`, `limit`)
+- `GET /api/v1/subscriptions/admin/password-recovery/{request_id}`
+- `POST /api/v1/subscriptions/admin/password-recovery/{request_id}/approve`
+- `POST /api/v1/subscriptions/admin/password-recovery/{request_id}/reject`
+- `POST /api/v1/subscriptions/admin/password-recovery/{request_id}/resend`
+
+Every admin endpoint requires the ordinary bearer session and trusted Super Admin authorization. Approval requires ownership confirmation, verification method, and recorded verification notes. Approval creates a cryptographically random, single-use token whose hash is stored in the database; the raw token is delivered only by SMTP in a URL fragment, expires after `PASSWORD_RESET_TOKEN_MINUTES`, and is invalidated on resend or password reset. Rejection, approval, mail delivery, reset completion, actor, and timestamps are persisted in recovery audit history. Password updates use the existing password hash and invalidate refresh sessions; legacy unapproved reset tokens cannot be used.
+
+Set `PASSWORD_RESET_BASE_URL` to the public `/api/v1/auth/password-reset` page. Deployed recovery pages and API traffic must be served over HTTPS; the settings validator permits HTTP only for localhost development. Configure SMTP as described above. `PASSWORD_RESET_TOKEN_MINUTES`, `PASSWORD_RESET_RESEND_COOLDOWN_SECONDS`, and `PASSWORD_RESET_MAX_PER_HOUR` bound token lifetime and per-account email issuance. `PASSWORD_RECOVERY_IP_MAX_PER_HOUR`, `PASSWORD_RECOVERY_STATUS_MAX_PER_HOUR`, and `PASSWORD_RECOVERY_RESET_MAX_PER_HOUR` bound public requests, reference checks, and reset attempts. Requests are also capped per account. Configure the reverse proxy to preserve the client address correctly so IP rate limits operate per client.
+
+The recovery schema is added by migration `8f62a7c19d4e_admin_approved_password_recovery` (after the receipt migration). Production startup applies it before serving requests. The public email-only `POST /api/v1/auth/password-reset/request` endpoint has been removed so approval cannot be bypassed.
 
 Generate a signing key locally with `python -c "import secrets; print(secrets.token_urlsafe(48))"` and enter it directly in Render's environment settings. Do not commit it or put it in mobile `EXPO_PUBLIC_*` variables.
 
