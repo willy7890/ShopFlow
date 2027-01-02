@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api'
-import type { AdminPlan, PlatformStore } from '@/api/types'
+import type { AdminPlan, PlatformStore, PlatformRecoveryRequest } from '@/api/types'
 import { useAuth } from '@/store/auth'
 import { useT } from '@/i18n'
 import { Field, Kpis, PageHeader, Panel, QueryState, SelectField, Table, useNotify } from '@/components/ui'
 
-type Section = 'overview' | 'businesses' | 'users' | 'stores' | 'plans' | 'subscriptions' | 'payments' | 'revenue' | 'reports' | 'audit' | 'health' | 'settings'
+type Section = 'overview' | 'businesses' | 'users' | 'stores' | 'plans' | 'subscriptions' | 'payments' | 'activations' | 'revenue' | 'reports' | 'audit' | 'recovery' | 'health' | 'settings'
 const sectionGroups: { label: string; items: [Section, string][] }[] = [
   { label: 'sa_group_global', items: [['overview', 'sa_overview'], ['businesses', 'sa_businesses'], ['users', 'sa_users'], ['stores', 'sa_stores']] },
-  { label: 'sa_group_subscriptions', items: [['plans', 'sa_subscription_plans'], ['subscriptions', 'sa_subscriptions'], ['payments', 'sa_payment_ledger'], ['revenue', 'sa_revenue_analytics']] },
-  { label: 'sa_group_platform', items: [['reports', 'sa_global_reports'], ['audit', 'sa_audit'], ['health', 'sa_system_health'], ['settings', 'sa_settings']] },
+  { label: 'sa_group_subscriptions', items: [['plans', 'sa_subscription_plans'], ['subscriptions', 'sa_subscriptions'], ['payments', 'sa_payment_ledger'], ['activations', 'sa_activation_keys'], ['revenue', 'sa_revenue_analytics']] },
+  { label: 'sa_group_platform', items: [['reports', 'sa_global_reports'], ['audit', 'sa_audit'], ['recovery', 'sa_password_recovery'], ['health', 'sa_system_health'], ['settings', 'sa_settings']] },
 ]
 const planFeatureOptions: [string, string][] = [
   ['dashboard', 'Dashboard'], ['product_management', 'Product management'], ['product_categories', 'Product categories'], ['orders', 'Orders'],
@@ -52,6 +52,35 @@ const money = (value: string | number | null | undefined, currency: string) => {
   try { return new Intl.NumberFormat('en-TZ', { style: 'currency', currency, maximumFractionDigits: 2 }).format(Number(value)) }
   catch { return `${currency} ${value}` }
 }
+const phoneForMessaging = (value: string) => {
+  let digits = value.replace(/\D/g, '')
+  if (digits.startsWith('00')) digits = digits.slice(2)
+  if (digits.startsWith('0')) digits = `255${digits.slice(1)}`
+  else if (/^[67]\d{8}$/.test(digits)) digits = `255${digits}` // Tanzanian local number without the leading 0
+  return digits
+}
+const copyText = async (text: string): Promise<boolean> => {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch { /* fall through to the legacy copy path */ }
+  try {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.setAttribute('readonly', '')
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    const copied = document.execCommand('copy')
+    textarea.remove()
+    return copied
+  } catch {
+    return false
+  }
+}
 const parseFeatureJson = (value: string): Record<string, boolean | number | string> => {
   let parsed: unknown
   try { parsed = JSON.parse(value) } catch { throw new Error('Features must be valid JSON.') }
@@ -68,7 +97,7 @@ export default function PlatformAdmin() {
   const currentUserId = useAuth((state) => state.me?.user.id)
   const queryClient = useQueryClient()
   const notify = useNotify()
-  const [section, setSection] = useState<Section>('overview')
+  const [section, setSection] = useState<Section>('activations')
   const [reason, setReason] = useState('')
   const [businessSearch, setBusinessSearch] = useState('')
   const [businessOffset, setBusinessOffset] = useState(0)
@@ -86,6 +115,13 @@ export default function PlatformAdmin() {
   const [userRegisteredFrom, setUserRegisteredFrom] = useState('')
   const [userRegisteredTo, setUserRegisteredTo] = useState('')
   const [selectedUserId, setSelectedUserId] = useState('')
+  const [recoverySearch, setRecoverySearch] = useState('')
+  const [recoveryStatusFilter, setRecoveryStatusFilter] = useState('')
+  const [selectedRecoveryId, setSelectedRecoveryId] = useState('')
+  const [recoveryVerificationMethod, setRecoveryVerificationMethod] = useState('business_records')
+  const [recoveryVerificationNotes, setRecoveryVerificationNotes] = useState('')
+  const [recoveryOwnershipConfirmed, setRecoveryOwnershipConfirmed] = useState(false)
+  const [recoveryRejectionReason, setRecoveryRejectionReason] = useState('')
   const [paymentStatusFilter, setPaymentStatusFilter] = useState('')
   const [paymentSubscriptionId, setPaymentSubscriptionId] = useState('')
   const [paymentConfigCurrency, setPaymentConfigCurrency] = useState('TZS')
@@ -106,6 +142,14 @@ export default function PlatformAdmin() {
   const [grantDuration, setGrantDuration] = useState('')
   const [editBusiness, setEditBusiness] = useState(false)
   const [storeName, setStoreName] = useState('')
+  const [activationTxRef, setActivationTxRef] = useState('')
+  const [activationDeviceCode, setActivationDeviceCode] = useState('')
+  const [activationCustomerPhone, setActivationCustomerPhone] = useState('')
+  const [activationPlan, setActivationPlan] = useState<'P1' | 'P2' | 'P3' | 'FULL'>('FULL')
+  const [generatedActivation, setGeneratedActivation] = useState<{
+    key: string; phone: string; txRef: string; deviceCode: string; plan: 'P1' | 'P2' | 'P3' | 'FULL'
+  } | null>(null)
+  const [messagingNotice, setMessagingNotice] = useState<string | null>(null)
   const [storeCode, setStoreCode] = useState('')
   const [preset, setPreset] = useState('30days')
   const [range, setRange] = useState<[string, string]>(() => dateRange('30days'))
@@ -138,6 +182,7 @@ export default function PlatformAdmin() {
   const userDetail = useQuery({ queryKey: ['platform-admin', 'user', selectedUserId], queryFn: () => api.platformAdmin.user(selectedUserId), enabled: isSuperAdmin && !!selectedUserId && section === 'users' })
   const payments = useQuery({ queryKey: ['platform-admin', 'payments', paymentStatusFilter], queryFn: () => api.platformAdmin.payments({ status: paymentStatusFilter || undefined, offset: 0, limit: 100 }), enabled: isSuperAdmin && section === 'payments' })
   const paymentSettings = useQuery({ queryKey: ['platform-admin', 'payment-settings'], queryFn: api.platformAdmin.paymentSettings, enabled: isSuperAdmin && section === 'payments' })
+  const activationRecords = useQuery({ queryKey: ['platform-admin', 'activation-records'], queryFn: api.platformAdmin.activationRecords, enabled: isSuperAdmin && section === 'activations' })
   const revenue = useQuery({ queryKey: ['platform-admin', 'revenue', range[0], range[1]], queryFn: () => api.platformAdmin.revenue(range[0], range[1]), enabled: isSuperAdmin && section === 'revenue' })
   const businessDetail = useQuery({ queryKey: ['platform-admin', 'business', selectedBusinessId], queryFn: () => api.platformAdmin.business(selectedBusinessId), enabled: isSuperAdmin && !!selectedBusinessId && section === 'businesses' })
   const businessAudit = useQuery({ queryKey: ['platform-admin', 'business-audit', selectedBusinessId], queryFn: () => api.platformAdmin.audit({ businessId: selectedBusinessId }), enabled: isSuperAdmin && !!selectedBusinessId && section === 'businesses' })
@@ -154,6 +199,14 @@ export default function PlatformAdmin() {
     enabled: isSuperAdmin && section === 'reports' && !!selectedBusinessId,
   })
   const health = useQuery({ queryKey: ['platform-admin', 'health'], queryFn: api.platformAdmin.health, enabled: isSuperAdmin && section === 'health' })
+  const recoveryRequests = useQuery({
+    queryKey: ['platform-admin', 'password-recovery', recoveryStatusFilter, recoverySearch],
+    queryFn: () => api.platformAdmin.recoveryRequests({
+      status: recoveryStatusFilter || undefined,
+      search: recoverySearch || undefined,
+    }),
+    enabled: isSuperAdmin && section === 'recovery',
+  })
 
   useEffect(() => {
     if (businesses.data?.length && !businesses.data.some((item) => item.id === selectedBusinessId)) setSelectedBusinessId(businesses.data[0].id)
@@ -169,6 +222,17 @@ export default function PlatformAdmin() {
     setPaymentReferenceInstructions(setting?.reference_instructions ?? '')
     setPaymentConfigActive(setting?.is_active ?? true)
   }, [paymentSettings.data, paymentConfigCurrency, paymentConfigMethod])
+  useEffect(() => {
+    if (recoveryRequests.data?.length && !recoveryRequests.data.some((item) => item.id === selectedRecoveryId)) {
+      setSelectedRecoveryId(recoveryRequests.data[0].id)
+    }
+  }, [recoveryRequests.data, selectedRecoveryId])
+  useEffect(() => {
+    setRecoveryOwnershipConfirmed(false)
+    setRecoveryVerificationNotes('')
+    setRecoveryRejectionReason('')
+  }, [selectedRecoveryId])
+  useEffect(() => { setMessagingNotice(null) }, [generatedActivation?.key])
 
   const refresh = async () => { await queryClient.invalidateQueries({ queryKey: ['platform-admin'] }) }
   const mutation = useMutation({
@@ -200,6 +264,18 @@ export default function PlatformAdmin() {
     },
     onError: (error: Error) => setActionError(error.message),
   })
+  const recoveryAction = useMutation({
+    mutationFn: (action: () => Promise<unknown>) => action(),
+    onSuccess: async () => {
+      await refresh()
+      setActionError('')
+      notify(t('sa_saved'))
+    },
+    onError: async (error: Error) => {
+      setActionError(error.message)
+      await refresh()
+    },
+  })
 
   if (!isSuperAdmin) return <p role="alert" className="text-er">{t('sa_forbidden')}</p>
 
@@ -210,10 +286,62 @@ export default function PlatformAdmin() {
   const currencyTotals = analytics.data?.currency_totals ?? []
   const reportTotals = globalReport.data?.currency_totals ?? []
   const activePlan = plans.data?.filter((plan) => plan.is_active) ?? []
+  const selectedRecovery = recoveryRequests.data?.find((item) => item.id === selectedRecoveryId)
+  const activationMessage = generatedActivation ? t('activation_delivery_message', {
+    plan: t(`activation_plan_${generatedActivation.plan.toLowerCase()}`),
+    reference: generatedActivation.txRef,
+    device: generatedActivation.deviceCode,
+    key: generatedActivation.key,
+  }) : ''
+  // Messaging failures never clear the generated key; the message is copied
+  // instead so it can be sent manually.
+  const showMessagingFallback = async () => {
+    const copied = await copyText(activationMessage)
+    setMessagingNotice(t(copied ? 'activation_messaging_fallback' : 'activation_messaging_fallback_no_copy'))
+  }
+  const openWhatsApp = () => {
+    if (!generatedActivation) return
+    setActionError('')
+    // wa.me opens the WhatsApp app on mobile and WhatsApp Web on desktop.
+    // Opening synchronously in the click handler avoids popup blockers.
+    const opened = window.open(
+      `https://wa.me/${phoneForMessaging(generatedActivation.phone)}?text=${encodeURIComponent(activationMessage)}`,
+      '_blank',
+    )
+    if (!opened) {
+      void showMessagingFallback()
+      return
+    }
+    notify(t('activation_whatsapp_opened'))
+  }
+  const openSms = async () => {
+    if (!generatedActivation) return
+    setActionError('')
+    const phone = phoneForMessaging(generatedActivation.phone)
+    const userAgent = navigator.userAgent
+    const isAppleLike = /iPhone|iPad|iPod/i.test(userAgent)
+      || (/Macintosh/i.test(userAgent) && navigator.maxTouchPoints > 1)
+    const isMobile = isAppleLike || /Android/i.test(userAgent)
+    // Desktop browsers usually have no SMS handler and fail silently.
+    if (!isMobile) {
+      await showMessagingFallback()
+      return
+    }
+    try {
+      const encoded = encodeURIComponent(activationMessage)
+      window.location.href = isAppleLike ? `sms:+${phone}&body=${encoded}` : `sms:+${phone}?body=${encoded}`
+    } catch {
+      await showMessagingFallback()
+      return
+    }
+    notify(t('activation_sms_opened'))
+  }
 
   return (
     <>
-      <PageHeader title="ShopFlow System Administration" />
+      <PageHeader title={t('sa_title')}>
+        <button className="btn" onClick={() => setSection('activations')}>{t('activation_create_key')}</button>
+      </PageHeader>
       <nav aria-label={t('sa_title')} className="grid xl:grid-cols-3 gap-3 mb-5">
         {sectionGroups.map((group) => <div key={group.label} className="rounded-xl border border-bd p-3">
           <h2 className="text-xs font-bold uppercase tracking-wide text-mu mb-2">{t(group.label)}</h2>
@@ -381,6 +509,122 @@ export default function PlatformAdmin() {
         </>
       )}
 
+      {section === 'activations' && (
+        <>
+          <Panel title={t('activation_create_key')}>
+            <p className="text-sm text-mu mb-3">{t('activation_generator_hint')}</p>
+            <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-x-3 items-end">
+              <SelectField label={t('activation_plan')} value={activationPlan} onChange={(event) => {
+                setActivationPlan(event.target.value as typeof activationPlan)
+                setGeneratedActivation(null)
+              }}>
+                <option value="FULL">{t('activation_plan_full')}</option>
+                <option value="P1">{t('activation_plan_p1')}</option>
+                <option value="P2">{t('activation_plan_p2')}</option>
+                <option value="P3">{t('activation_plan_p3')}</option>
+              </SelectField>
+              <Field label={t('activation_customer_phone')} type="tel" autoComplete="tel" placeholder="+255 712 345 678" value={activationCustomerPhone} onChange={(event) => {
+                setActivationCustomerPhone(event.target.value)
+                setGeneratedActivation(null)
+              }} />
+              <Field label={t('activation_device_code')} value={activationDeviceCode} placeholder="SF-A1B2-C3D4-E5F6" hint={t('activation_device_hint')} onChange={(event) => {
+                setActivationDeviceCode(event.target.value.toUpperCase())
+                setGeneratedActivation(null)
+              }} />
+              <Field label={t('activation_payment_reference')} value={activationTxRef} onChange={(event) => {
+                setActivationTxRef(event.target.value.toUpperCase())
+                setGeneratedActivation(null)
+              }} minLength={4} />
+              <button
+                className="btn mb-4"
+                disabled={mutation.isPending || activationTxRef.trim().length < 4
+                  || !/^SF-(?:[A-F0-9]{4}-){2}[A-F0-9]{4}$/i.test(activationDeviceCode.trim())
+                  || !/^\+?[0-9 ()-]+$/.test(activationCustomerPhone.trim())
+                  || phoneForMessaging(activationCustomerPhone).length < 8
+                  || phoneForMessaging(activationCustomerPhone).length > 15}
+                onClick={() => mutation.mutate(async () => {
+                  const amount = activationPlan === 'FULL' ? 30000 : 12000
+                  const result = await api.platformAdmin.createActivation({
+                    tx_ref: activationTxRef.trim(),
+                    device_code: activationDeviceCode.trim(),
+                    customer_phone: activationCustomerPhone.trim(),
+                    plan: activationPlan,
+                    amount_tsh: amount,
+                  })
+                  setGeneratedActivation({
+                    key: result.activation_key,
+                    phone: result.customer_phone,
+                    txRef: result.tx_ref,
+                    deviceCode: result.device_code,
+                    plan: result.plan as typeof activationPlan,
+                  })
+                })}
+              >
+                {t('activation_generate')}
+              </button>
+            </div>
+            {generatedActivation && <div className="rounded-xl border border-bd bg-sf p-4 mb-4" role="status">
+              <label className="block text-sm font-semibold mb-1" htmlFor="generated-activation-key">{t('activation_generated_key')}</label>
+              <textarea id="generated-activation-key" className="inp font-mono text-xs min-h-24" readOnly value={generatedActivation.key} />
+              <p className="text-sm text-mu mt-2">{t('activation_delivery_recipient', { phone: generatedActivation.phone })}</p>
+              <div className="flex flex-wrap gap-2 mt-3">
+              <button
+                type="button"
+                className="btn btn-ghost mt-2"
+                onClick={async () => {
+                  if (await copyText(generatedActivation.key)) {
+                    notify(t('activation_copy_done'))
+                    setActionError('')
+                  } else {
+                    setActionError('Clipboard access is unavailable. Select and copy the key manually.')
+                  }
+                }}
+              >
+                {t('activation_copy')}
+              </button>
+              <button type="button" className="btn btn-ghost mt-2" onClick={openWhatsApp}>
+                {t('activation_whatsapp')}
+              </button>
+              <button type="button" className="btn btn-ghost mt-2" onClick={() => void openSms()}>
+                {t('activation_sms')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost mt-2"
+                onClick={async () => {
+                  if (await copyText(activationMessage)) {
+                    notify(t('activation_message_copied'))
+                    setMessagingNotice(null)
+                  } else {
+                    setMessagingNotice(t('activation_messaging_fallback_no_copy'))
+                  }
+                }}
+              >
+                {t('activation_copy_message')}
+              </button>
+              </div>
+              {messagingNotice && <p role="status" className="text-sm text-mu mt-3">{messagingNotice}</p>}
+            </div>}
+          </Panel>
+          <Panel title={t('activation_records')}>
+            {activationRecords.isLoading ? <QueryState loading /> : activationRecords.error ? <p role="alert" className="text-er">{activationRecords.error.message}</p> : activationRecords.data?.length ? <Table head={[
+              t('activation_payment_reference'), t('activation_customer_phone'), t('activation_device_code'),
+              t('activation_plan'), t('activation_amount'), t('activation_generated_key'), t('activation_created'),
+            ]}>
+              {activationRecords.data.map((record) => <tr key={record.tx_ref}>
+                <td className="td"><button className="lnk" onClick={() => void navigator.clipboard?.writeText(record.tx_ref)}>{record.tx_ref}</button></td>
+                <td className="td">{record.customer_phone}</td>
+                <td className="td">{record.device_code}</td>
+                <td className="td">{record.plan}</td>
+                <td className="td">TSH {record.amount_tsh.toLocaleString('en-US')}</td>
+                <td className="td"><button className="lnk font-mono" onClick={() => void navigator.clipboard?.writeText(record.activation_key)}>{record.activation_key}</button></td>
+                <td className="td">{new Date(record.paid_at).toLocaleString()}</td>
+              </tr>)}
+            </Table> : <p className="text-mu">{t('activation_no_records')}</p>}
+          </Panel>
+        </>
+      )}
+
       {section === 'payments' && (
         <>
           <Panel title="Customer payment instructions">
@@ -539,6 +783,95 @@ export default function PlatformAdmin() {
           {audit.data.map((entry) => <tr key={entry.id}><td className="td whitespace-nowrap">{new Date(entry.created_at).toLocaleString()}</td><td className="td">{entry.event_type}</td><td className="td">{businesses.data?.find((item) => item.id === entry.business_id)?.name ?? entry.business_id ?? 'Platform'}</td><td className="td">{users.data?.find((user) => user.id === entry.user_id)?.email ?? entry.user_id ?? 'System'}</td><td className="td max-w-[360px] break-words">{JSON.stringify(entry.details)}</td></tr>)}
         </Table> : <p className="text-mu">No platform audit events are recorded.</p>}
       </Panel>}
+
+      {section === 'recovery' && (
+        <Panel title="Administrator-approved password recovery">
+          <p className="text-sm text-mu mb-3">
+            Verify account ownership before approval. Reset links are delivered only to the account's verified email; a phone number is an identity-check method, not SMS delivery.
+          </p>
+          <div className="grid sm:grid-cols-3 gap-2 items-end mb-4">
+            <Field label="Search account ID, name, email or phone" value={recoverySearch} onChange={(event) => setRecoverySearch(event.target.value)} />
+            <SelectField label="Request status" value={recoveryStatusFilter} onChange={(event) => setRecoveryStatusFilter(event.target.value)}>
+              <option value="">All requests</option>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="completed">Completed</option>
+              <option value="rejected">Rejected</option>
+            </SelectField>
+            <button type="button" className="btn btn-ghost" disabled={recoveryRequests.isFetching} onClick={() => void recoveryRequests.refetch()}>
+              {recoveryRequests.isFetching ? t('wait') : 'Refresh requests'}
+            </button>
+          </div>
+          {recoveryRequests.isLoading ? <QueryState loading /> : recoveryRequests.error ? <p role="alert" className="text-er">{recoveryRequests.error.message}</p> : (
+            <div className="grid xl:grid-cols-2 gap-4">
+              <div className="overflow-auto">
+                <Table head={['Submitted', 'Account', 'Identity', 'Status']}>
+                  {(recoveryRequests.data ?? []).map((item) => (
+                    <tr key={item.id} className={selectedRecoveryId === item.id ? 'bg-soft' : ''}>
+                      <td className="td">{new Date(item.submitted_at).toLocaleString()}</td>
+                      <td className="td"><button type="button" className="lnk text-left" onClick={() => setSelectedRecoveryId(item.id)}>{item.customer_name || item.account_id}<br /><small>{item.account_id}</small></button></td>
+                      <td className="td">{item.identity_type}</td>
+                      <td className="td">{item.status}{item.delivery_status === 'failed' ? ' · email failed' : ''}</td>
+                    </tr>
+                  ))}
+                </Table>
+                {!recoveryRequests.data?.length && <p className="text-mu py-4">No recovery requests match these filters.</p>}
+              </div>
+              {selectedRecovery && <div className="rounded-xl border border-bd p-4">
+                <h3 className="font-semibold mb-2">Request details</h3>
+                <dl className="grid sm:grid-cols-2 gap-2 text-sm">
+                  <div><dt className="text-mu">Account ID</dt><dd className="break-all">{selectedRecovery.account_id}</dd></div>
+                  <div><dt className="text-mu">Account</dt><dd>{selectedRecovery.customer_name || '—'}</dd></div>
+                  <div><dt className="text-mu">Registered email</dt><dd>{selectedRecovery.email || '—'}</dd></div>
+                  <div><dt className="text-mu">Registered phone</dt><dd>{selectedRecovery.phone || '—'}</dd></div>
+                  <div><dt className="text-mu">Submitted identity type</dt><dd>{selectedRecovery.identity_type}</dd></div>
+                  <div><dt className="text-mu">Reset email</dt><dd>{selectedRecovery.delivery_status}</dd></div>
+                  <div className="sm:col-span-2"><dt className="text-mu">Reason</dt><dd className="whitespace-pre-wrap">{selectedRecovery.reason}</dd></div>
+                </dl>
+                {selectedRecovery.status === 'pending' && <div className="border-t border-bd mt-4 pt-4">
+                  <h4 className="font-semibold mb-2">Verify ownership and approve</h4>
+                  <label className="flex gap-2 items-center text-sm mb-3">
+                    <input type="checkbox" checked={recoveryOwnershipConfirmed} onChange={(event) => setRecoveryOwnershipConfirmed(event.target.checked)} />
+                    I independently verified the requester owns this account
+                  </label>
+                  <SelectField label="Verification method" value={recoveryVerificationMethod} onChange={(event) => setRecoveryVerificationMethod(event.target.value)}>
+                    <option value="business_records">Business records</option>
+                    <option value="registered_email">Registered email</option>
+                    <option value="registered_phone">Registered phone</option>
+                    <option value="support_callback">Support callback</option>
+                  </SelectField>
+                  <Field label="Verification notes" value={recoveryVerificationNotes} onChange={(event) => setRecoveryVerificationNotes(event.target.value)} />
+                  <button
+                    type="button"
+                    className="btn mt-2"
+                    disabled={!recoveryOwnershipConfirmed || recoveryVerificationNotes.trim().length < 10 || recoveryAction.isPending}
+                    onClick={() => recoveryAction.mutate(() => api.platformAdmin.approveRecovery(selectedRecovery.id, {
+                      ownership_confirmed: true,
+                      verification_method: recoveryVerificationMethod,
+                      verification_notes: recoveryVerificationNotes.trim(),
+                    }))}
+                  >Approve and email reset link</button>
+                  <Field label="Rejection reason" value={recoveryRejectionReason} onChange={(event) => setRecoveryRejectionReason(event.target.value)} />
+                  <button
+                    type="button"
+                    className="btn btn-ghost mt-2"
+                    disabled={recoveryRejectionReason.trim().length < 5 || recoveryAction.isPending}
+                    onClick={() => recoveryAction.mutate(() => api.platformAdmin.rejectRecovery(selectedRecovery.id, recoveryRejectionReason.trim()))}
+                  >Reject request</button>
+                </div>}
+                {selectedRecovery.status === 'approved' && <div className="border-t border-bd mt-4 pt-4">
+                  <p className="text-sm text-mu">Approved {selectedRecovery.approved_at ? new Date(selectedRecovery.approved_at).toLocaleString() : ''}; link expires {selectedRecovery.reset_expires_at ? new Date(selectedRecovery.reset_expires_at).toLocaleString() : '—'}.</p>
+                  <button type="button" className="btn btn-ghost mt-2" disabled={recoveryAction.isPending} onClick={() => recoveryAction.mutate(() => api.platformAdmin.resendRecovery(selectedRecovery.id))}>Resend reset link</button>
+                </div>}
+                <details className="border-t border-bd mt-4 pt-3">
+                  <summary className="cursor-pointer font-semibold">Recovery audit history</summary>
+                  <ul className="mt-2 space-y-2 text-sm">{selectedRecovery.audit_history.map((event) => <li key={event.id}>{new Date(event.created_at).toLocaleString()} · {event.action} · {event.actor_user_id || 'customer'}</li>)}</ul>
+                </details>
+              </div>}
+            </div>
+          )}
+        </Panel>
+      )}
 
       {section === 'health' && <Panel title="System health">
         {health.isLoading ? <QueryState loading /> : health.error ? <p role="alert" className="text-er">{health.error.message}</p> : <Kpis items={[["API", health.data?.status ?? 'Unknown'], ['Database', (health.data as { database?: string } | undefined)?.database ?? 'Unknown'], ['Service', health.data?.service ?? 'Unknown']]} />}
