@@ -15,6 +15,8 @@ from app.modules.businesses.schemas import (
     BusinessAccessOut,
     BusinessCreate,
     BusinessOut,
+    ReceiptSettingsOut,
+    ReceiptSettingsUpdate,
     StoreCreate,
     StoreOut,
 )
@@ -113,6 +115,73 @@ def create_business(
     db.commit()
     db.refresh(business)
     return business
+
+
+def _receipt_settings(business: Business) -> ReceiptSettingsOut:
+    return ReceiptSettingsOut(
+        business_name=business.name,
+        address=business.address,
+        phone=business.phone,
+        email=business.email,
+        tin_vat=business.tin_vat,
+        logo_url=business.logo_url,
+        paper_size=business.receipt_paper_size or "80mm",
+        footer_message=business.receipt_footer or "Thank you for shopping with us!",
+        show_address=business.show_business_address if business.show_business_address is not None else True,
+        show_phone=business.show_business_phone if business.show_business_phone is not None else True,
+        show_email=business.show_business_email if business.show_business_email is not None else True,
+        show_tin_vat=business.show_business_tin_vat if business.show_business_tin_vat is not None else True,
+    )
+
+
+@router.get("/receipt-settings", response_model=ReceiptSettingsOut)
+def get_receipt_settings(
+    membership: Membership = Depends(get_business_membership),
+    db: Session = Depends(get_db),
+):
+    business = db.get(Business, membership.business_id)
+    if not business:
+        raise HTTPException(status_code=404, detail="Business not found.")
+    return _receipt_settings(business)
+
+
+@router.put("/receipt-settings", response_model=ReceiptSettingsOut)
+def update_receipt_settings(
+    payload: ReceiptSettingsUpdate,
+    membership: Membership = Depends(require_roles("owner", "business_manager", "manager", "store_manager")),
+    db: Session = Depends(get_db),
+):
+    business = db.get(Business, membership.business_id)
+    if not business:
+        raise HTTPException(status_code=404, detail="Business not found.")
+    provided = payload.model_fields_set
+    if "business_name" in provided and payload.business_name and payload.business_name.strip():
+        business.name = payload.business_name.strip()
+    if "address" in provided:
+        business.address = payload.address.strip() if payload.address else None
+    if "phone" in provided:
+        business.phone = payload.phone.strip() if payload.phone else None
+    if "email" in provided:
+        business.email = payload.email.strip() if payload.email else None
+    if "tin_vat" in provided:
+        business.tin_vat = payload.tin_vat.strip() if payload.tin_vat else None
+    if "logo_url" in provided:
+        business.logo_url = payload.logo_url or None
+    if "paper_size" in provided and payload.paper_size:
+        business.receipt_paper_size = payload.paper_size
+    if "footer_message" in provided:
+        business.receipt_footer = payload.footer_message.strip() if payload.footer_message else "Thank you for shopping with us!"
+    if "show_address" in provided and payload.show_address is not None:
+        business.show_business_address = payload.show_address
+    if "show_phone" in provided and payload.show_phone is not None:
+        business.show_business_phone = payload.show_phone
+    if "show_email" in provided and payload.show_email is not None:
+        business.show_business_email = payload.show_email
+    if "show_tin_vat" in provided and payload.show_tin_vat is not None:
+        business.show_business_tin_vat = payload.show_tin_vat
+    db.commit()
+    db.refresh(business)
+    return _receipt_settings(business)
 
 
 @router.get("/{business_id}/stores", response_model=list[StoreOut])
