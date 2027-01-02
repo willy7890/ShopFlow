@@ -32,6 +32,7 @@ export interface ApiUser {
 }
 
 export interface RegistrationResult {
+  account_id: string
   email: string
   verification_required: boolean
   email_sent: boolean
@@ -299,13 +300,49 @@ export async function resendVerificationEmail(
   )
 }
 
-export async function requestPasswordReset(
+export interface PasswordRecoveryRequestResult {
+  reference: string
+  message: string
+}
+
+export interface PasswordRecoveryStatusResult {
+  status: 'received' | 'approved' | 'rejected' | 'completed'
+  message: string
+}
+
+async function requireSecureRecoveryApi(database: SQLiteDatabase): Promise<void> {
+  const base = new URL(await getApiBaseUrl(database))
+  if (!__DEV__ && base.protocol !== 'https:') {
+    throw new ApiError('Password recovery requires a secure HTTPS connection.', 0)
+  }
+}
+
+export async function requestPasswordRecovery(
   database: SQLiteDatabase,
-  email: string,
-): Promise<{ message: string }> {
-  return request<{ message: string }>(database, '/auth/password-reset/request', {
-    method: 'POST', body: JSON.stringify({ email: email.trim().toLowerCase() }),
+  input: { accountId: string; identity: string; reason: string },
+): Promise<PasswordRecoveryRequestResult> {
+  await requireSecureRecoveryApi(database)
+  return request<PasswordRecoveryRequestResult>(database, '/auth/password-recovery/requests', {
+    method: 'POST',
+    body: JSON.stringify({
+      account_id: input.accountId.trim(),
+      identity: input.identity.trim(),
+      reason: input.reason.trim(),
+    }),
   }, false)
+}
+
+export async function getPasswordRecoveryStatus(
+  database: SQLiteDatabase,
+  reference: string,
+): Promise<PasswordRecoveryStatusResult> {
+  await requireSecureRecoveryApi(database)
+  return request<PasswordRecoveryStatusResult>(
+    database,
+    `/auth/password-recovery/requests/${encodeURIComponent(reference.trim())}`,
+    {},
+    false,
+  )
 }
 
 export async function fetchSubscriptionPlans(database: SQLiteDatabase): Promise<SubscriptionPlan[]> {
