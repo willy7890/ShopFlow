@@ -804,12 +804,14 @@ export default function ActivationScreen() {
             <TextInput
               value={inputKey}
               onChangeText={(value) => {
-                setInputKey(value.toUpperCase())
+                // Usibadilishe kuwa UPPERCASE: key halisi (SF1....) ina
+                // herufi ndogo za base64 ambazo ni muhimu kwa uthibitisho.
+                setInputKey(value)
                 if (error) setError(null)
               }}
-              placeholder="XXXX-XXXX-XXXX-XXXX"
+              placeholder="SF1..."
               placeholderTextColor={colors.muted}
-              autoCapitalize="characters"
+              autoCapitalize="none"
               autoCorrect={false}
               editable={!checking}
               style={styles.keyInput}
